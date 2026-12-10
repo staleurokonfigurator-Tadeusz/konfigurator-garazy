@@ -329,7 +329,7 @@ export default function CanvasArea({ config, activeGarage = 0, cameraOverview = 
         {plan ? <PlanBackdrop /> : <><SkyBackdrop fogNear={Math.max(30, shadowExtent * 3)} fogFar={Math.max(95, shadowExtent * 9)} /><SceneGround config={config} /><GaragePlinth config={config} /></>}
       </Suspense>
 
-      {!plan && <ContactShadows key={contactShadowKey} position={[0, 0.002, 0]} opacity={0.62} scale={Math.max(30, shadowExtent * 3)} blur={1.8} far={2.5} resolution={renderProfile.contactShadowResolution} frames={1} />}
+      {!plan && <ContactShadows userData={{ rasterOnly: true }} key={contactShadowKey} position={[0, 0.002, 0]} opacity={0.62} scale={Math.max(30, shadowExtent * 3)} blur={1.8} far={2.5} resolution={renderProfile.contactShadowResolution} frames={1} />}
 
       {plan
         ? <PlanCameraRig view={viewer.planView} bounds={bounds} />

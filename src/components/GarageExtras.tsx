@@ -345,6 +345,7 @@ export function FoundationDialog({ config, onClose }: { config: GarageConfig; on
 
 export interface VisualizationState {
   status: 'working' | 'pdf' | 'done' | 'error';
+  realistic?: boolean;
   done: number;
   total: number;
   shots: { id: string; title: string; image: string }[];
@@ -358,10 +359,10 @@ export function VisualizationDialog({ state, onClose, onDownload, onRetry }: { s
     {busy && <div className="py-4">
       <div className="mb-3 flex items-center gap-3">
         <div className="h-7 w-7 shrink-0 animate-spin rounded-full border-[3px] border-[var(--theme)] border-t-transparent" />
-        <p className="text-sm font-bold text-zinc-800">{state.status === 'pdf' ? 'Składam dokument PDF z rzutami i wymiarami…' : `Renderuję ujęcia: ${state.done} z ${state.total}`}</p>
+        <p className="text-sm font-bold text-zinc-800">{state.status === 'pdf' ? 'Składam dokument PDF z rzutami i wymiarami…' : state.realistic ? `Renderuję fotorealistycznie: ujęcie ${Math.min(state.total, Math.floor(state.done) + 1)} z ${state.total}` : `Renderuję ujęcia: ${Math.floor(state.done)} z ${state.total}`}</p>
       </div>
       <div className="h-2 overflow-hidden rounded-full bg-zinc-100"><div className="h-full rounded-full bg-[var(--theme)] transition-all duration-300" style={{ width: `${percent}%` }} /></div>
-      <p className="mt-3 text-xs text-zinc-500">Przygotowuję realistyczne widoki z każdej strony, z góry i rzuty techniczne. To potrwa kilka sekund – nie zamykaj strony.</p>
+      <p className="mt-3 text-xs text-zinc-500">{state.realistic ? 'Światło liczone fizycznie (jak w programach do wizualizacji): niebo, słońce, miękkie cienie i odbicia. To potrwa około minuty – nie zamykaj strony.' : 'Przygotowuję widoki z każdej strony, z góry i rzuty techniczne. To potrwa kilka sekund – nie zamykaj strony.'}</p>
     </div>}
     {state.status === 'error' && <div className="space-y-4">
       <p className="rounded-xl bg-red-50 p-3 text-sm font-semibold text-red-700">Nie udało się przygotować wizualizacji. Spróbuj ponownie – jeśli problem się powtórzy, odśwież stronę.</p>
