@@ -10,7 +10,7 @@ import { getCarportLayout } from '@/lib/garageExtras';
 import { PREVIEW_ROOF_RISE_CM } from '@/lib/roofDimensions';
 import { DimLine, type PlanView, type V3, type ViewMode } from './ViewerKit';
 
-const ELEMENT_NAMES: Record<GarageElement['type'], string> = {
+export const ELEMENT_NAMES: Record<GarageElement['type'], string> = {
   gate: 'Brama', door: 'Drzwi', window: 'Okno', 'pvc-window': 'Okno PCV', skylight: 'Świetlik',
 };
 const WALL_NORMALS: Record<WallFace, V3> = { front: [0, 0, 1], back: [0, 0, -1], left: [-1, 0, 0], right: [1, 0, 0] };
@@ -41,7 +41,7 @@ function OpeningLabel({ position, wall, fixedVisible, children }: { position: V3
 }
 
 /** Środek otworu w układzie garażu (metry), zgodnie z GarageModel. */
-function elementCenter(config: GarageConfig, el: GarageElement): V3 {
+export function elementCenter(config: GarageConfig, el: GarageElement): V3 {
   const w = config.width / 100, l = config.length / 100, x = el.x / 100;
   const y = (el.y + el.height / 2) / 100, out = 0.06;
   switch (el.wall) {
@@ -53,12 +53,33 @@ function elementCenter(config: GarageConfig, el: GarageElement): V3 {
 }
 
 /** Niebieski obrys otworu (brama, drzwi, okno) na płaszczyźnie ściany. */
-function openingOutline(config: GarageConfig, el: GarageElement): V3[] {
+export function openingOutline(config: GarageConfig, el: GarageElement): V3[] {
   const [cx, cy, cz] = elementCenter(config, el);
   const hw = el.width / 200, hh = el.height / 200;
   const alongX = el.wall === 'front' || el.wall === 'back';
   const p = (a: number, b: number): V3 => alongX ? [cx + a, cy + b, cz] : [cx, cy + b, cz + a];
   return [p(-hw, -hh), p(hw, -hh), p(hw, hh), p(-hw, hh), p(-hw, -hh)];
+}
+
+/** Odcinki wzdłuż frontu (cm, współrzędne świata): garaże, wiaty i przejazd. */
+export function frontSegments(config: GarageConfig) {
+  const layout = getAssemblyLayout(config);
+  const units = [
+    { unit: layout.first, x: layout.firstX },
+    ...(layout.second ? [{ unit: layout.second, x: layout.secondX }] : []),
+  ];
+  const segments: Array<{ from: number; to: number; label: string; accent?: boolean }> = [];
+  units.forEach(({ unit, x }, index) => {
+    const sides = getCarportLayout(unit);
+    const left = x - unit.width / 2, right = x + unit.width / 2;
+    if (sides.left) segments.push({ from: left - sides.left, to: left, label: `wiata ${sides.left}` });
+    segments.push({ from: left, to: right, label: `${unit.width}`, accent: true });
+    if (sides.right) segments.push({ from: right, to: right + sides.right, label: `wiata ${sides.right}` });
+    if (index === 0 && layout.second) {
+      segments.push({ from: right, to: layout.secondX - layout.second.width / 2, label: `${config.assembly?.middleType === 'recess' ? 'wnęka' : 'wiata'} ${layout.gap}` });
+    }
+  });
+  return segments.sort((a, b) => a.from - b.from);
 }
 
 /**
@@ -84,19 +105,7 @@ export default function GarageDimensions({ config, mode, planView }: { config: G
     ...(layout.second ? [{ unit: layout.second, x: layout.secondX, z: layout.secondZ }] : []),
   ];
 
-  // Odcinki wzdłuż frontu (cm, współrzędne świata).
-  const segments: Array<{ from: number; to: number; label: string; accent?: boolean }> = [];
-  units.forEach(({ unit, x }, index) => {
-    const sides = getCarportLayout(unit);
-    const left = x - unit.width / 2, right = x + unit.width / 2;
-    if (sides.left) segments.push({ from: left - sides.left, to: left, label: `wiata ${sides.left}` });
-    segments.push({ from: left, to: right, label: `${unit.width}` , accent: true });
-    if (sides.right) segments.push({ from: right, to: right + sides.right, label: `wiata ${sides.right}` });
-    if (index === 0 && layout.second) {
-      segments.push({ from: right, to: layout.secondX - layout.second.width / 2, label: `${config.assembly?.middleType === 'recess' ? 'wnęka' : 'wiata'} ${layout.gap}` });
-    }
-  });
-  segments.sort((a, b) => a.from - b.from);
+  const segments = frontSegments(config);
 
   const minX = (layout.centerX - layout.width / 2) / 100, maxX = (layout.centerX + layout.width / 2) / 100;
   const frontZ = layout.length / 200, backZ = -layout.length / 200;

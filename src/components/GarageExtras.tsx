@@ -3,7 +3,7 @@
 import { useEffect, useMemo, useState, type CSSProperties, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import { v4 as uuidv4 } from 'uuid';
-import { Check, Copy, Info, Layers3, LayoutTemplate, Link2, RotateCcw, Share2, X } from 'lucide-react';
+import { Check, Copy, Download, Info, Layers3, LayoutTemplate, Link2, RotateCcw, Share2, Sparkles, X } from 'lucide-react';
 import type { GarageConfig } from '@/types';
 import { CAR_SPECS, GARAGE_PRESETS, getCarFit, getGarageFacts, type CarType, type FitLevel } from '@/lib/garagePresets';
 import { buildShareUrl, encodeShareConfig } from '@/lib/projectShare';
@@ -44,7 +44,7 @@ const fitDot: Record<FitLevel, string> = { ok: 'bg-emerald-500', tight: 'bg-ambe
 /* Gotowe układy + powierzchnia                                        */
 /* ------------------------------------------------------------------ */
 
-export function QuickStartCard({ config, setConfig, isReadOnly, onFoundation }: { config: GarageConfig; setConfig: (next: GarageConfig) => void; isReadOnly: boolean; onFoundation?: () => void }) {
+export function QuickStartCard({ config, setConfig, isReadOnly, onFoundation, onVisualize }: { config: GarageConfig; setConfig: (next: GarageConfig) => void; isReadOnly: boolean; onFoundation?: () => void; onVisualize?: () => void }) {
   const facts = useMemo(() => getGarageFacts(config), [config]);
   const [open, setOpen] = useState(true);
   const [pending, setPending] = useState<(typeof GARAGE_PRESETS)[number] | null>(null);
@@ -78,6 +78,10 @@ export function QuickStartCard({ config, setConfig, isReadOnly, onFoundation }: 
           ? 'Powyżej 35 m² powierzchni zabudowy garaż zwykle wymaga pozwolenia na budowę.'
           : 'Wolnostojący, parterowy garaż do 35 m² powierzchni zabudowy zwykle wymaga tylko zgłoszenia.'} Warunki (m.in. liczba obiektów na działce, odległości od granicy) potwierdź w starostwie lub urzędzie miasta.</span>
       </p>
+      {onVisualize && <button type="button" onClick={onVisualize} className="flex w-full items-center justify-between gap-3 rounded-xl bg-[var(--theme)] px-4 py-3 text-left text-white shadow-sm transition hover:brightness-110">
+        <span className="flex items-center gap-3"><span className="flex h-9 w-9 items-center justify-center rounded-lg bg-white/20"><Sparkles size={18} /></span><span><span className="block text-sm font-black">Przygotuj wizualizację</span><span className="block text-[11px] font-semibold text-white/85">widoki z każdej strony, wymiary i rzuty w PDF</span></span></span>
+        <span className="text-lg font-black">›</span>
+      </button>}
       {onFoundation && <button type="button" onClick={onFoundation} className="flex w-full items-center justify-between gap-3 rounded-xl border border-zinc-200 bg-white px-4 py-3 text-left transition-colors hover:border-[var(--theme)]">
         <span className="flex items-center gap-3"><span className="flex h-9 w-9 items-center justify-center rounded-lg bg-zinc-100 text-zinc-700"><Layers3 size={18} /></span><span><span className="block text-sm font-black text-zinc-900">Policz fundament</span><span className="block text-[11px] font-semibold text-zinc-500">beton, siatka, podsypka i koszt betonu</span></span></span>
         <span className="text-lg font-black text-[var(--theme)]">›</span>
@@ -332,5 +336,50 @@ export function FoundationDialog({ config, onClose }: { config: GarageConfig; on
     <p className="mt-4 flex gap-2 rounded-xl bg-amber-50 p-3 text-[12px] leading-relaxed text-amber-900"><Info size={16} className="mt-0.5 shrink-0" />
       <span>Wyliczenie orientacyjne – nie wpływa na cenę garażu. Rodzaj, grubość i zbrojenie fundamentu dobierz z wykonawcą, zależnie od gruntu i obciążenia. {options.garage === 'slab' ? 'Płyta powinna być wypoziomowana, a garaż przykotwiony do podłoża.' : 'Przy ławie posadzkę wewnątrz wykonuje się osobno (np. kostka lub wylewka).'}</span>
     </p>
+  </Dialog>;
+}
+
+/* ------------------------------------------------------------------ */
+/* Wizualizacja (postęp i wynik)                                       */
+/* ------------------------------------------------------------------ */
+
+export interface VisualizationState {
+  status: 'working' | 'pdf' | 'done' | 'error';
+  done: number;
+  total: number;
+  shots: { id: string; title: string; image: string }[];
+  blob?: Blob;
+}
+
+export function VisualizationDialog({ state, onClose, onDownload, onRetry }: { state: VisualizationState; onClose: () => void; onDownload: () => void; onRetry: () => void }) {
+  const busy = state.status === 'working' || state.status === 'pdf';
+  const percent = state.status === 'pdf' ? 100 : Math.round(state.done / Math.max(1, state.total) * 100);
+  return <Dialog title="Wizualizacja garażu" onClose={busy ? () => undefined : onClose} wide>
+    {busy && <div className="py-4">
+      <div className="mb-3 flex items-center gap-3">
+        <div className="h-7 w-7 shrink-0 animate-spin rounded-full border-[3px] border-[var(--theme)] border-t-transparent" />
+        <p className="text-sm font-bold text-zinc-800">{state.status === 'pdf' ? 'Składam dokument PDF z rzutami i wymiarami…' : `Renderuję ujęcia: ${state.done} z ${state.total}`}</p>
+      </div>
+      <div className="h-2 overflow-hidden rounded-full bg-zinc-100"><div className="h-full rounded-full bg-[var(--theme)] transition-all duration-300" style={{ width: `${percent}%` }} /></div>
+      <p className="mt-3 text-xs text-zinc-500">Przygotowuję realistyczne widoki z każdej strony, z góry i rzuty techniczne. To potrwa kilka sekund – nie zamykaj strony.</p>
+    </div>}
+    {state.status === 'error' && <div className="space-y-4">
+      <p className="rounded-xl bg-red-50 p-3 text-sm font-semibold text-red-700">Nie udało się przygotować wizualizacji. Spróbuj ponownie – jeśli problem się powtórzy, odśwież stronę.</p>
+      <button type="button" onClick={onRetry} className="w-full rounded-xl bg-[var(--theme)] py-3 text-sm font-bold text-white">Spróbuj ponownie</button>
+    </div>}
+    {state.status === 'done' && <div>
+      <p className="mb-3 text-sm text-zinc-600">Dokument został pobrany: realistyczne widoki z każdej strony z wymiarami, widok z góry oraz rzuty techniczne.</p>
+      <div className="mb-4 grid grid-cols-2 gap-2 sm:grid-cols-4">
+        {state.shots.map((shot, index) => <figure key={shot.id} className={`overflow-hidden rounded-xl border border-zinc-200 bg-zinc-50 ${index === 0 ? 'col-span-2 row-span-2' : ''}`}>
+          {/* eslint-disable-next-line @next/next/no-img-element */}
+          <img src={shot.image} alt={shot.title} className="aspect-video w-full object-cover" />
+          <figcaption className="px-2 py-1.5 text-[11px] font-bold text-zinc-700">{shot.title}</figcaption>
+        </figure>)}
+      </div>
+      <div className="flex flex-col gap-2 sm:flex-row">
+        <button type="button" onClick={onClose} className="flex-1 rounded-xl border border-zinc-300 py-3 text-sm font-bold text-zinc-800 hover:bg-zinc-50">Zamknij</button>
+        <button type="button" onClick={onDownload} className="flex flex-1 items-center justify-center gap-2 rounded-xl bg-[var(--theme)] py-3 text-sm font-bold text-white"><Download size={16} />Pobierz PDF ponownie</button>
+      </div>
+    </div>}
   </Dialog>;
 }
