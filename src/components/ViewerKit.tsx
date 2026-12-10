@@ -64,7 +64,7 @@ export function SkyBackdrop({ fogNear = 28, fogFar = 90 }: { fogNear?: number; f
   useEffect(() => () => material.dispose(), [material]);
   return <>
     <fog attach="fog" args={[SKY_HORIZON, fogNear, fogFar]} />
-    <mesh material={material} renderOrder={-10} frustumCulled={false} raycast={() => null}>
+    <mesh material={material} renderOrder={-10} frustumCulled={false} raycast={() => null} userData={{ rasterOnly: true }}>
       <sphereGeometry args={[400, 24, 12]} />
     </mesh>
   </>;

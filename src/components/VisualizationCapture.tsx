@@ -7,6 +7,7 @@ import type { GarageConfig, GarageElement, WallFace } from '@/types';
 import { getAssemblyLayout } from '@/lib/garageAssembly';
 import { PREVIEW_ROOF_RISE_CM } from '@/lib/roofDimensions';
 import { getThreePerformanceProfile } from '@/lib/threePerformance';
+import { createPathTraceSession, type PathTraceSession } from '@/lib/pathTraceCapture';
 import { ELEMENT_NAMES, elementCenter, frontSegments, openingOutline } from './GarageDimensions';
 
 /**
@@ -16,19 +17,19 @@ import { ELEMENT_NAMES, elementCenter, frontSegments, openingOutline } from './G
  */
 export type ShotId = 'hero' | 'rear' | 'front' | 'back' | 'left' | 'right' | 'top';
 export interface VisualizationShot { id: ShotId; title: string; image: string; width: number; height: number }
-export type VisualizationCaptureFn = (onProgress?: (done: number, total: number) => void) => Promise<VisualizationShot[]>;
+export type VisualizationCaptureFn = (onProgress?: (done: number, total: number, realistic: boolean) => void) => Promise<VisualizationShot[]>;
 
 type V3 = [number, number, number];
-interface ShotDef { id: ShotId; title: string; dir: V3; fov: number; aspect: number; fill: [number, number]; up?: V3 }
+interface ShotDef { id: ShotId; title: string; dir: V3; fov: number; aspect: number; fill: [number, number]; up?: V3; budget: number }
 
 const SHOTS: ShotDef[] = [
-  { id: 'hero', title: 'Widok z przodu', dir: [1, 0.4, 1.35], fov: 30, aspect: 3 / 2, fill: [0.88, 0.82] },
-  { id: 'rear', title: 'Widok z tyłu', dir: [-1, 0.4, -1.35], fov: 30, aspect: 16 / 9, fill: [0.86, 0.8] },
-  { id: 'front', title: 'Elewacja frontowa', dir: [0, 0.16, 1], fov: 24, aspect: 16 / 9, fill: [0.72, 0.6] },
-  { id: 'back', title: 'Elewacja tylna', dir: [0, 0.16, -1], fov: 24, aspect: 16 / 9, fill: [0.72, 0.6] },
-  { id: 'left', title: 'Elewacja lewa', dir: [-1, 0.16, 0], fov: 24, aspect: 16 / 9, fill: [0.72, 0.6] },
-  { id: 'right', title: 'Elewacja prawa', dir: [1, 0.16, 0], fov: 24, aspect: 16 / 9, fill: [0.72, 0.6] },
-  { id: 'top', title: 'Widok z góry', dir: [0, 1, 0.001], fov: 30, aspect: 16 / 9, fill: [0.74, 0.7], up: [0, 0, -1] },
+  { id: 'hero', title: 'Widok z przodu', dir: [1, 0.4, 1.35], fov: 30, aspect: 3 / 2, fill: [0.88, 0.82], budget: 14000 },
+  { id: 'rear', title: 'Widok z tyłu', dir: [-1, 0.4, -1.35], fov: 30, aspect: 16 / 9, fill: [0.86, 0.8], budget: 9000 },
+  { id: 'front', title: 'Elewacja frontowa', dir: [0, 0.16, 1], fov: 24, aspect: 16 / 9, fill: [0.72, 0.6], budget: 6000 },
+  { id: 'back', title: 'Elewacja tylna', dir: [0, 0.16, -1], fov: 24, aspect: 16 / 9, fill: [0.72, 0.6], budget: 6000 },
+  { id: 'left', title: 'Elewacja lewa', dir: [-1, 0.16, 0], fov: 24, aspect: 16 / 9, fill: [0.72, 0.6], budget: 6000 },
+  { id: 'right', title: 'Elewacja prawa', dir: [1, 0.16, 0], fov: 24, aspect: 16 / 9, fill: [0.72, 0.6], budget: 6000 },
+  { id: 'top', title: 'Widok z góry', dir: [0, 1, 0.001], fov: 30, aspect: 16 / 9, fill: [0.74, 0.7], up: [0, 0, -1], budget: 6000 },
 ];
 
 const INK = '#1f2937';
@@ -245,35 +246,61 @@ export default function VisualizationCapture({ config, register }: { config: Gar
       const current = configRef.current;
       const info = buildingInfo(current);
       const theme = (getComputedStyle(document.querySelector('.garage-configurator') || document.documentElement).getPropertyValue('--theme').trim()) || '#e30613';
-      const width = getThreePerformanceProfile().lowPower ? 1400 : 2000;
+      const lowPower = getThreePerformanceProfile().lowPower;
+      // Parametry testowe (tylko do sprawdzania działania): window.__vizTest = { width, budgetScale, fast }.
+      const test = (window as unknown as { __vizTest?: { width?: number; budgetScale?: number; fast?: boolean } }).__vizTest;
+      const width = test?.width || (lowPower ? 1600 : 2000);
       const prevSize = gl.getSize(new THREE.Vector2());
       const prevRatio = gl.getPixelRatio();
       const fog = scene.fog as THREE.Fog | null;
       const prevFog = fog ? [fog.near, fog.far] : null;
       const shots: VisualizationShot[] = [];
       const target = new THREE.Vector3((info.minX + info.maxX) / 2, info.ridgeH * 0.45, (info.backZ + info.frontZ + info.projection) / 2);
+      // Fotorealizm (path tracing) na komputerach; na słabszych urządzeniach szybkie ujęcia.
+      let session: PathTraceSession | null = null;
       try {
         if (fog) { fog.near = 500; fog.far = 2000; }
+        // Fotorealizm wszędzie poza telefonami (tam szybkie ujęcia, by nie przegrzewać urządzenia).
+        const phone = window.matchMedia('(pointer: coarse)').matches && Math.min(window.screen.width, window.screen.height) < 820;
+        if (!phone && !test?.fast) {
+          gl.setPixelRatio(1);
+          gl.setSize(width, Math.round(width / SHOTS[0].aspect), false);
+          try { session = await createPathTraceSession(gl, scene); }
+          catch (error) { console.warn('Path tracing niedostępny – szybkie ujęcia.', error); session = null; }
+        }
+        onProgress?.(0, SHOTS.length, Boolean(session));
         for (let index = 0; index < SHOTS.length; index++) {
           const def = SHOTS[index];
           const W = width, H = Math.round(width / def.aspect);
           gl.setPixelRatio(1);
           gl.setSize(W, H, false);
-          const camera = new THREE.PerspectiveCamera(def.fov, W / H, 0.1, 1500);
+          const camera = session ? session.camera : new THREE.PerspectiveCamera(def.fov, W / H, 0.1, 1500);
+          camera.fov = def.fov; camera.aspect = W / H; camera.near = 0.1; camera.far = 1500;
+          camera.updateProjectionMatrix();
           fitCamera(camera, new THREE.Vector3(...def.dir).normalize(), target, info.corners, def.fill, new THREE.Vector3(...(def.up || [0, 1, 0])));
           camera.updateProjectionMatrix();
-          gl.render(scene, camera);
+          if (session) {
+            try {
+              await session.render(def.budget * (test?.budgetScale || 1), 600, fraction => onProgress?.(index + fraction, SHOTS.length, true));
+            } catch (error) {
+              console.warn('Błąd path tracingu – przełączam na szybkie ujęcia.', error);
+              session.dispose(); session = null;
+              gl.render(scene, camera);
+            }
+          } else {
+            gl.render(scene, camera);
+          }
           const canvas = document.createElement('canvas');
           canvas.width = W; canvas.height = H;
           const ctx = canvas.getContext('2d')!;
           ctx.drawImage(gl.domElement, 0, 0, W, H);
           annotate(ctx, camera, W, H, current, def.id, theme);
-          shots.push({ id: def.id, title: def.title, image: canvas.toDataURL('image/jpeg', 0.86), width: W, height: H });
-          onProgress?.(index + 1, SHOTS.length);
-          // Oddech dla interfejsu (pasek postępu) między ujęciami.
-          await new Promise(resolve => setTimeout(resolve, 30));
+          shots.push({ id: def.id, title: def.title, image: canvas.toDataURL('image/jpeg', 0.88), width: W, height: H });
+          onProgress?.(index + 1, SHOTS.length, Boolean(session));
+          if (!session) await new Promise(resolve => setTimeout(resolve, 30));
         }
       } finally {
+        session?.dispose();
         if (fog && prevFog) { fog.near = prevFog[0]; fog.far = prevFog[1]; }
         gl.setPixelRatio(prevRatio);
         gl.setSize(prevSize.x, prevSize.y, false);

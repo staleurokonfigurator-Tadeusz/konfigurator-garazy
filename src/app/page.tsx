@@ -320,7 +320,7 @@ export default function Home() {
       await sleep(settle ? 1500 : 450);
       const capture = visualizationCapture.current;
       if (!capture) throw new Error('Scena 3D nie jest gotowa.');
-      const shots = await capture((done, total) => setVisualization(current => current && { ...current, done, total }));
+      const shots = await capture((done, total, realistic) => setVisualization(current => current && { ...current, done, total, realistic }));
       setCapturingVisualization(false);
       setVisualization(current => current && { ...current, status: 'pdf' });
       const { generateVisualizationPdf } = await import('@/lib/offerPdf');
