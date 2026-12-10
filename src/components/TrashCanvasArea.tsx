@@ -8,6 +8,7 @@ import LightweightEnvironment from './LightweightEnvironment';
 import { Suspense, useEffect, useMemo, useRef } from 'react';
 import * as THREE from 'three';
 import { getThreePerformanceProfile } from '@/lib/threePerformance';
+import { ProductViewExtras, ViewerShell, useViewerState } from './ViewerKit';
 
 interface CanvasAreaProps {
   config: GarageConfig;
@@ -178,7 +179,12 @@ function ARExporter({ isGenerating, onExport }: { isGenerating: boolean; onExpor
 export default function TrashCanvasArea({ config, selectedWall, activeDimId, colors = [], isGeneratingAR = false, onExportAR }: CanvasAreaProps) {
   const renderProfile = useMemo(() => getThreePerformanceProfile(), []);
   const shadowExtent = Math.max(8, config.width / 100, config.length / 100) * 0.9;
+  const [viewer, setViewer] = useViewerState();
+  const plan = viewer.mode === '2d';
+  const w = config.width / 100, l = config.length / 100;
+  const bounds = { minX: -w / 2, maxX: w / 2, minZ: -l / 2, maxZ: l / 2, height: config.height / 100 + 0.4 };
   return (
+    <ViewerShell state={viewer} setState={setViewer} hideToolbar={isGeneratingAR} fileName="wiata-smietnikowa-staleuro">
     <Canvas frameloop="demand" dpr={renderProfile.dpr} performance={{ min: renderProfile.lowPower ? 0.35 : 0.5 }} gl={{ preserveDrawingBuffer: true, powerPreference: renderProfile.lowPower ? 'default' : 'high-performance', antialias: renderProfile.antialias }} onCreated={({ gl }) => { gl.outputColorSpace = THREE.SRGBColorSpace; gl.toneMapping = THREE.ACESFilmicToneMapping; gl.toneMappingExposure = 1; }} shadows={!renderProfile.lowPower} camera={{ position: [5, 3, 7], fov: 50 }} className="w-full h-full">
       <color attach="background" args={['#dbe4ea']} />
       <ambientLight intensity={0.12} />
@@ -189,15 +195,17 @@ export default function TrashCanvasArea({ config, selectedWall, activeDimId, col
       <Suspense fallback={null}>
         <LightweightEnvironment intensity={0.9} />
         <TrashModel config={config} colors={colors} lowPower={renderProfile.lowPower} />
-        <TrashSceneGround config={config} lowPower={renderProfile.lowPower} />
-        {activeDimId && <DimensionsOverlay config={config} activeId={activeDimId} />}
+        {!plan && <TrashSceneGround config={config} lowPower={renderProfile.lowPower} />}
+        {activeDimId && !plan && <DimensionsOverlay config={config} activeId={activeDimId} />}
+        <ProductViewExtras viewer={viewer} bounds={bounds} wallHeight={config.height / 100} ridgeHeight={config.height / 100 + 0.4} />
       </Suspense>
 
-      {!renderProfile.lowPower && <ContactShadows position={[0, -0.01, 0]} opacity={0.38} scale={Math.max(24, shadowExtent * 3)} blur={3} far={7} resolution={renderProfile.contactShadowResolution} frames={1} />}
+      {!renderProfile.lowPower && !plan && <ContactShadows position={[0, -0.01, 0]} opacity={0.38} scale={Math.max(24, shadowExtent * 3)} blur={3} far={7} resolution={renderProfile.contactShadowResolution} frames={1} />}
 
-      <CameraRig selectedWall={selectedWall} config={config} activeDimId={activeDimId} />
+      {!plan && <CameraRig selectedWall={selectedWall} config={config} activeDimId={activeDimId} />}
       
       {isGeneratingAR && onExportAR && <ARExporter isGenerating={isGeneratingAR} onExport={onExportAR} />}
     </Canvas>
+    </ViewerShell>
   );
 }

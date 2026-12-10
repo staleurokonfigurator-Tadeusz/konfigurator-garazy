@@ -4,6 +4,7 @@ import { useMemo, useState, useEffect } from 'react';
 import { GarageConfig } from '@/types';
 import * as THREE from 'three';
 import { ContactShadows, useTexture } from '@react-three/drei';
+import { isWoodColor, localWoodTexture, WOOD_NORMAL_TEXTURE } from '@/lib/woodTextures';
 import LightweightEnvironment from './LightweightEnvironment';
 
 interface CarportModelProps {
@@ -18,7 +19,7 @@ function resolveColor(colorId: string | undefined, colors: any[] = []): { hex: s
   if (!found) return { hex: '#d4d4d4', isWood: false, textureUrl: '' };
   return {
     hex: found.hex || '#d4d4d4',
-    isWood: found.type === 'drewno',
+    isWood: isWoodColor(found),
     textureUrl: found.texture || '',
   };
 }
@@ -33,18 +34,18 @@ export default function CarportModel({ config, colors = [] }: CarportModelProps)
   const slopeH = 0.4; // wysokość spadu dachu
 
   const [trapezTex] = useTexture(['/textures/trapez.webp']);
-  const [woodNormal] = useTexture(['/textures/drewno-normal.webp']);
+  const [woodNormal] = useTexture([WOOD_NORMAL_TEXTURE]);
 
   const [dynamicWoodColor, setDynamicWoodColor] = useState<THREE.Texture | null>(null);
 
   useEffect(() => {
     const wallColorData = colors.find((c: any) => c.id === config.wallColor);
-    if (wallColorData && wallColorData.type === 'drewno' && wallColorData.texture) {
+    if (isWoodColor(wallColorData)) {
       const loader = new THREE.TextureLoader();
-      loader.load(wallColorData.texture, (tex) => {
+      loader.load(localWoodTexture(wallColorData), (tex) => {
         tex.wrapS = tex.wrapT = THREE.RepeatWrapping;
         tex.colorSpace = THREE.SRGBColorSpace;
-        tex.repeat.set(2, 2);
+        tex.repeat.set(0.65, 0.65);
         setDynamicWoodColor(tex);
       });
     } else {

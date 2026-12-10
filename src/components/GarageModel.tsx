@@ -8,13 +8,13 @@ import { createRoofSheetGeometry } from '@/lib/roofSheetGeometry';
 import { getThreePerformanceProfile } from '@/lib/threePerformance';
 import { useFrame, useThree } from '@react-three/fiber';
 import { useTexture } from '@react-three/drei';
-import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { getFrontCanopy, sharedRoofHeightAt, type SharedRoofProfile } from '@/lib/garageAssembly';
 import PirPanelJoints from './PirPanelJoints';
-import { clipProfilePolygon, applyWallUV, type ProfilePoint } from '@/lib/profileClipping';
 import { getCarportSides, getCarportSettings, getCarportLayout, type CarportSide } from '@/lib/garageExtras';
 import { isPirGarage } from '@/lib/garageMaterial';
 import { getSheetAppearance } from '@/lib/surfaceAppearance';
+import { createSheetProfileMaps, fitSheetProfileMaps, type SheetProfileMaps } from '@/lib/sheetProfileTextures';
+import { GOLDEN_OAK_TEXTURE, DARK_WALNUT_TEXTURE, WOOD_NORMAL_TEXTURE } from '@/lib/woodTextures';
 
 function getColorAppearance(isWood: boolean, colorId: string | undefined, colors: { id: string; type?: string }[]) {
   return getSheetAppearance(isWood, colors.find(color => String(color.id) === colorId)?.type || '');
@@ -31,47 +31,7 @@ interface GarageModelProps {
 }
 
 const PROFILE_TYPES: SheetProfile[] = ['pionowe-t7', 'poziome-t7', 'pionowe-t14', 'poziome-t14', 'pionowe-t17', 'poziome-t17'];
-const GOLDEN_OAK_TEXTURE = '/textures/zloty-dab-light-v3.webp';
-const DARK_WALNUT_TEXTURE = '/textures/ciemny-orzech-light-v3.webp';
 const LOCAL_WOOD_TEXTURES = new Set([GOLDEN_OAK_TEXTURE, DARK_WALNUT_TEXTURE]);
-
-function createProfileBumpTexture(profile: SheetProfile) {
-  // Prawdziwa geometria odpowiada teraz za kształt profilu. Mapa 128 px
-  // wystarcza do delikatnego cieniowania i zużywa cztery razy mniej pamięci.
-  const size = 128;
-  const data = new Uint8Array(size * size * 4);
-  const ribs = profile.includes('t7') ? 18 : profile.includes('t14') ? 12 : 9;
-  const horizontal = profile.startsWith('poziome');
-
-  for (let y = 0; y < size; y += 1) {
-    for (let x = 0; x < size; x += 1) {
-      const axis = horizontal ? y : x;
-      const phase = ((axis / size) * ribs) % 1;
-      const distanceFromRib = Math.min(phase, 1 - phase);
-      let height = 104;
-
-      if (distanceFromRib < 0.055) height = 238;
-      else if (distanceFromRib < 0.15) height = Math.round(238 - ((distanceFromRib - 0.055) / 0.095) * 112);
-      else if (distanceFromRib < 0.22) height = Math.round(126 - ((distanceFromRib - 0.15) / 0.07) * 22);
-
-      const offset = (y * size + x) * 4;
-      data[offset] = height;
-      data[offset + 1] = height;
-      data[offset + 2] = height;
-      data[offset + 3] = 255;
-    }
-  }
-
-  // GLTFExporter akceptuje RGBA, więc ta sama mapa może bez ostrzeżeń
-  // trafić do modelu AR generowanego dla konkretnej oferty.
-  const texture = new THREE.DataTexture(data, size, size, THREE.RGBAFormat, THREE.UnsignedByteType);
-  texture.wrapS = texture.wrapT = THREE.RepeatWrapping;
-  texture.minFilter = THREE.LinearFilter;
-  texture.magFilter = THREE.LinearFilter;
-  texture.colorSpace = THREE.NoColorSpace;
-  texture.needsUpdate = true;
-  return texture;
-}
 
 type ProfileOpening = {
   x: number;
@@ -79,210 +39,6 @@ type ProfileOpening = {
   width: number;
   height: number;
 };
-
-type ProfileReliefSpec = {
-  spacing: number;
-  ridgeWidth: number;
-  ridgeDepth: number;
-  shoulderWidth: number;
-  shoulderDepth: number;
-};
-
-function getProfileReliefSpec(profile: SheetProfile): ProfileReliefSpec {
-  // T-7, T-14 i T-17 dostają celowo różne rozstawy i wysokości.
-  // Dzięki temu wzory są rozpoznawalne również z dalszej kamery, a nie
-  // tylko w zbliżeniu lub przy idealnym kącie światła.
-  if (profile.includes('t17')) {
-    return { spacing: 0.34, ridgeWidth: 0.032, ridgeDepth: 0.034, shoulderWidth: 0.105, shoulderDepth: 0.011 };
-  }
-  if (profile.includes('t14')) {
-    return { spacing: 0.22, ridgeWidth: 0.026, ridgeDepth: 0.026, shoulderWidth: 0.082, shoulderDepth: 0.009 };
-  }
-  return { spacing: 0.13, ridgeWidth: 0.018, ridgeDepth: 0.018, shoulderWidth: 0.058, shoulderDepth: 0.007 };
-}
-
-function subtractRange(ranges: Array<[number, number]>, cutStart: number, cutEnd: number) {
-  return ranges.flatMap(([start, end]) => {
-    if (cutEnd <= start || cutStart >= end) return [[start, end] as [number, number]];
-    const result: Array<[number, number]> = [];
-    if (cutStart > start) result.push([start, Math.min(cutStart, end)]);
-    if (cutEnd < end) result.push([Math.max(cutEnd, start), end]);
-    return result;
-  });
-}
-
-function createProfileReliefGeometry(
-  width: number,
-  height: number,
-  profile: SheetProfile,
-  openings: ProfileOpening[],
-  depthDirection: 1 | -1,
-  outline?: ProfilePoint[],
-  uvOffset?: [number, number],
-) {
-  const spec = getProfileReliefSpec(profile);
-  const isHorizontal = profile.startsWith('poziome');
-  const parts: THREE.BufferGeometry[] = [];
-  const positions: number[] = [], uvs: number[] = [];
-  const triangle = (a: number[], b: number[], c: number[]) => {
-    for (const point of depthDirection === 1 ? [a,b,c] : [a,c,b]) {
-      positions.push(point[0],point[1],point[2]);
-      uvs.push(point[0] + (uvOffset?.[0] || 0), point[1] + (uvOffset?.[1] || 0));
-    }
-  };
-  const clearance = 0.018;
-
-  const addProfilePart = (
-    partWidth: number,
-    partHeight: number,
-    x: number,
-    y: number,
-    depth: number,
-  ) => {
-    if (partWidth <= 0.008 || partHeight <= 0.008) return;
-    let geometry: THREE.BufferGeometry;
-    if (outline) {
-      const points = clipProfilePolygon([[x-partWidth/2,y-partHeight/2],[x+partWidth/2,y-partHeight/2],[x+partWidth/2,y+partHeight/2],[x-partWidth/2,y+partHeight/2]], outline);
-      if (points.length < 3) return;
-      // Each clipped rib is convex. Build its prism directly instead of allocating
-      // hundreds of ExtrudeGeometry objects and triangulating the same rectangle.
-      const z = depthDirection * depth;
-      for (let i = 1; i < points.length - 1; i++) {
-        const a = points[0], b = points[i], c = points[i+1];
-        triangle([a[0],a[1],z],[b[0],b[1],z],[c[0],c[1],z]);
-        triangle([a[0],a[1],0],[c[0],c[1],0],[b[0],b[1],0]);
-      }
-      for (let i = 0; i < points.length; i++) {
-        const a = points[i], b = points[(i+1)%points.length];
-        triangle([a[0],a[1],0],[b[0],b[1],0],[a[0],a[1],z]);
-        triangle([b[0],b[1],0],[b[0],b[1],z],[a[0],a[1],z]);
-      }
-      return;
-    } else {
-      geometry = new THREE.BoxGeometry(partWidth, partHeight, depth);
-      geometry.translate(x, y, depthDirection * depth / 2);
-    }
-    if (uvOffset) applyWallUV(geometry, uvOffset[0], uvOffset[1]);
-    parts.push(geometry);
-  };
-
-  if (isHorizontal) {
-    const baseCount = Math.max(1, Math.floor(height / spec.spacing) + 1);
-    const top = outline ? Math.max(...outline.map(p => p[1])) : height / 2;
-    const count = baseCount + Math.max(0, Math.ceil((top - height / 2) / spec.spacing));
-    const startY = -((baseCount - 1) * spec.spacing) / 2;
-    for (let index = 0; index < count; index += 1) {
-      const y = startY + index * spec.spacing;
-      let ranges: Array<[number, number]> = [[-width / 2, width / 2]];
-      openings.forEach((opening) => {
-        const crossesOpening = Math.abs(y - opening.y) <= opening.height / 2 + spec.shoulderWidth / 2 + clearance;
-        if (crossesOpening) {
-          ranges = subtractRange(
-            ranges,
-            opening.x - opening.width / 2 - clearance,
-            opening.x + opening.width / 2 + clearance,
-          );
-        }
-      });
-
-      ranges.forEach(([start, end]) => {
-        const segmentWidth = end - start;
-        const centerX = (start + end) / 2;
-        addProfilePart(segmentWidth, spec.shoulderWidth, centerX, y, spec.shoulderDepth);
-        addProfilePart(segmentWidth, spec.ridgeWidth, centerX, y, spec.ridgeDepth);
-      });
-    }
-  } else {
-    const count = Math.max(1, Math.floor(width / spec.spacing) + 1);
-    const startX = -((count - 1) * spec.spacing) / 2;
-    for (let index = 0; index < count; index += 1) {
-      const x = startX + index * spec.spacing;
-      let ranges: Array<[number, number]> = [[-height / 2, outline ? Math.max(...outline.map(p => p[1])) : height / 2]];
-      openings.forEach((opening) => {
-        const crossesOpening = Math.abs(x - opening.x) <= opening.width / 2 + spec.shoulderWidth / 2 + clearance;
-        if (crossesOpening) {
-          ranges = subtractRange(
-            ranges,
-            opening.y - opening.height / 2 - clearance,
-            opening.y + opening.height / 2 + clearance,
-          );
-        }
-      });
-
-      ranges.forEach(([start, end]) => {
-        const segmentHeight = end - start;
-        const centerY = (start + end) / 2;
-        addProfilePart(spec.shoulderWidth, segmentHeight, x, centerY, spec.shoulderDepth);
-        addProfilePart(spec.ridgeWidth, segmentHeight, x, centerY, spec.ridgeDepth);
-      });
-    }
-  }
-
-  const merged = (outline ? new THREE.BufferGeometry() : parts.length > 0 ? mergeGeometries(parts, false) : null) || new THREE.BufferGeometry();
-  if (outline) {
-    merged.setAttribute('position', new THREE.Float32BufferAttribute(positions,3));
-    merged.setAttribute('uv', new THREE.Float32BufferAttribute(uvs,2));
-  }
-  parts.forEach((part) => part.dispose());
-  merged?.computeVertexNormals();
-  return merged || new THREE.BufferGeometry();
-}
-
-function ProfileReliefSurface({
-  width,
-  height,
-  profile,
-  openings = [],
-  depthDirection = 1,
-  position = [0, 0, 0],
-  color,
-  colorMap,
-  normalMap,
-  appearance,
-  isWood,
-  outline,
-  uvOffset,
-}: {
-  width: number;
-  height: number;
-  profile: SheetProfile;
-  openings?: ProfileOpening[];
-  depthDirection?: 1 | -1;
-  position?: [number, number, number];
-  color: string;
-  colorMap?: THREE.Texture;
-  normalMap?: THREE.Texture;
-  appearance?: ReturnType<typeof getSheetAppearance>;
-  isWood: boolean;
-  outline?: ProfilePoint[];
-  uvOffset?: [number, number];
-}) {
-  const openingsKey = JSON.stringify(openings);
-  const normalizedOpenings = useMemo<ProfileOpening[]>(() => JSON.parse(openingsKey), [openingsKey]);
-  const outlineKey = JSON.stringify(outline);
-  const stableOutline = useMemo<ProfilePoint[] | undefined>(() => outlineKey ? JSON.parse(outlineKey) : undefined, [outlineKey]);
-  const offsetX = uvOffset?.[0], offsetY = uvOffset?.[1];
-  const geometry = useMemo(
-    () => createProfileReliefGeometry(width, height, profile, normalizedOpenings, depthDirection, stableOutline,
-      offsetX === undefined || offsetY === undefined ? undefined : [offsetX, offsetY]),
-    [width, height, profile, normalizedOpenings, depthDirection, stableOutline, offsetX, offsetY],
-  );
-
-  useEffect(() => () => geometry.dispose(), [geometry]);
-
-  return (
-    <mesh position={position} geometry={geometry} castShadow receiveShadow>
-      <meshStandardMaterial
-        key={`profile-relief-${profile}-${color}-${colorMap?.uuid || 'solid'}`}
-        color={isWood ? '#ffffff' : color}
-        map={colorMap}
-        normalMap={normalMap}
-        normalScale={normalMap ? new THREE.Vector2(0.14, 0.14) : undefined}
-        {...(appearance || getSheetAppearance(isWood))}
-      />
-    </mesh>
-  );
-}
 
 type RoofSlopeAxis = 'x' | 'z';
 
@@ -431,8 +187,8 @@ function SectionalGate({ el, woodColor, woodNormal, woodColorHoriz, woodNormalHo
   const baseWoodColor = textureUrl && loadedTextures[textureUrl] ? loadedTextures[textureUrl] : woodColor;
   const baseWoodColorHoriz = textureUrl && loadedTextures[`${textureUrl}_horiz`] ? loadedTextures[`${textureUrl}_horiz`] : woodColorHoriz;
   const activeColorMap = isWood ? (isHorizontal ? baseWoodColorHoriz : baseWoodColor) : undefined;
-  const activeNormalMap = isWood ? (isHorizontal ? woodNormalHoriz : woodNormal) : undefined;
-  const profileMap = profileTextures[gateProfile] || profileTextures['poziome-t7'];
+  const profileMap = profileTextures.fit(gateProfile, elW - 0.02, panelH);
+  const panelColorMap = profileTextures.fitDecor(activeColorMap, elW - 0.02, panelH);
 
   return (
     <group ref={groupRef} position={[(el.x || 0) * 0.01, (el.y || 0) * 0.01, 0]}>
@@ -440,19 +196,10 @@ function SectionalGate({ el, woodColor, woodNormal, woodColorHoriz, woodNormalHo
         <group key={i} position={[0, i * panelH + panelH / 2, 0]}>
           <mesh castShadow receiveShadow>
             <boxGeometry args={[elW - 0.02, panelH - 0.005, thick]} />
-            <meshStandardMaterial key={`sectional-${config.gateColor}-${gateProfile}`} map={activeColorMap} normalMap={activeNormalMap} normalScale={isWood ? new THREE.Vector2(0.14, 0.14) : undefined} bumpMap={profileMap} bumpScale={0.018} color={isWood ? '#ffffff' : gateHex} {...getColorAppearance(isWood, config.gateColor, colors)} />
+            <meshStandardMaterial key={`sectional-${config.gateColor}-${gateProfile}`} map={panelColorMap} normalMap={profileMap.normal} aoMap={profileMap.ao} aoMapIntensity={0.9} color={isWood ? '#ffffff' : gateHex} {...getColorAppearance(isWood, config.gateColor, colors)} />
           </mesh>
-          <ProfileReliefSurface
-            width={elW - 0.025}
-            height={panelH - 0.012}
-            profile={gateProfile}
-            position={[0, 0, thick / 2 + 0.002]}
-            color={gateHex}
-            colorMap={activeColorMap}
-            normalMap={activeNormalMap}
-            appearance={getColorAppearance(isWood, config.gateColor, colors)}
-            isWood={isWood}
-          />
+          {/* Szczelina między panelami bramy segmentowej. */}
+          <mesh position={[0, panelH / 2 - 0.002, thick / 2 + 0.001]}><boxGeometry args={[elW - 0.03, 0.006, 0.004]} /><meshStandardMaterial color="#1c1c1c" roughness={0.9} /></mesh>
         </group>
       ))}
     </group>
@@ -482,10 +229,10 @@ function AnimatedGate({ el, woodColor, woodNormal, woodColorHoriz, woodNormalHor
   const baseWoodColor = textureUrl && loadedTextures[textureUrl] ? loadedTextures[textureUrl] : woodColor;
   const baseWoodColorHoriz = textureUrl && loadedTextures[`${textureUrl}_horiz`] ? loadedTextures[`${textureUrl}_horiz`] : woodColorHoriz;
   const activeColorMap = isWood ? (isHorizontal ? baseWoodColorHoriz : baseWoodColor) : undefined;
-  const activeNormalMap = isWood ? (isHorizontal ? woodNormalHoriz : woodNormal) : undefined;
-  const profileMap = profileTextures[gateProfile] || profileTextures['pionowe-t7'];
+  const profileMap = profileTextures.fit(gateProfile, el.gateType === 'swing' ? elW / 2 : elW, elH);
+  const leafColorMap = profileTextures.fitDecor(activeColorMap, el.gateType === 'swing' ? elW / 2 : elW, elH);
 
-  const gateMatComponent = <meshStandardMaterial key={`gate-${config.gateColor}-${gateProfile}`} map={activeColorMap} normalMap={activeNormalMap} normalScale={isWood ? new THREE.Vector2(0.14, 0.14) : undefined} bumpMap={profileMap} bumpScale={0.018} color={isWood ? '#ffffff' : gateHex} {...getColorAppearance(isWood, config.gateColor, colors)} />;
+  const gateMatComponent = <meshStandardMaterial key={`gate-${config.gateColor}-${gateProfile}`} map={leafColorMap} normalMap={profileMap.normal} aoMap={profileMap.ao} aoMapIntensity={0.9} color={isWood ? '#ffffff' : gateHex} {...getColorAppearance(isWood, config.gateColor, colors)} />;
   const isLeftHinged = el.hingeSide === 'left';
   const handleXOffset = isLeftHinged ? (elW / 2 - 0.1) : -(elW / 2 - 0.1);
 
@@ -494,12 +241,10 @@ function AnimatedGate({ el, woodColor, woodNormal, woodColorHoriz, woodNormalHor
       <group ref={ref} position={[(el.x || 0) * 0.01, (el.y || 0) * 0.01, 0]}>
         <group position={[-elW / 2, 0, 0]}>
           <mesh position={[elW / 4, elH / 2, 0]} castShadow receiveShadow><boxGeometry args={[elW / 2 - 0.01, elH - 0.02, thick]} />{gateMatComponent}</mesh>
-          <ProfileReliefSurface width={elW / 2 - 0.018} height={elH - 0.028} profile={gateProfile} position={[elW / 4, elH / 2, thick / 2 + 0.002]} color={gateHex} colorMap={activeColorMap} normalMap={activeNormalMap} appearance={getColorAppearance(isWood, config.gateColor, colors)} isWood={isWood} />
           <group position={[elW / 2 - 0.1, elH / 2, thick / 2 + 0.025]}><mesh><sphereGeometry args={[0.028, 16, 16]} /><meshStandardMaterial color="#333" roughness={0.5} metalness={0.8} /></mesh><mesh position={[0, -0.05, 0]}><cylinderGeometry args={[0.012, 0.012, 0.1, 8]} /><meshStandardMaterial color="#333" roughness={0.5} /></mesh></group>
         </group>
         <group position={[elW / 2, 0, 0]}>
           <mesh position={[-elW / 4, elH / 2, 0]} castShadow receiveShadow><boxGeometry args={[elW / 2 - 0.01, elH - 0.02, thick]} />{gateMatComponent}</mesh>
-          <ProfileReliefSurface width={elW / 2 - 0.018} height={elH - 0.028} profile={gateProfile} position={[-elW / 4, elH / 2, thick / 2 + 0.002]} color={gateHex} colorMap={activeColorMap} normalMap={activeNormalMap} appearance={getColorAppearance(isWood, config.gateColor, colors)} isWood={isWood} />
           <group position={[-elW / 2 + 0.1, elH / 2, thick / 2 + 0.025]}><mesh><sphereGeometry args={[0.028, 16, 16]} /><meshStandardMaterial color="#333" roughness={0.5} metalness={0.8} /></mesh><mesh position={[0, -0.05, 0]}><cylinderGeometry args={[0.012, 0.012, 0.1, 8]} /><meshStandardMaterial color="#333" roughness={0.5} /></mesh></group>
           {el.hasDoor && <DoorInGate xOffset={-elW / 4} yOffset={0.95} thick={thick} gateMatComponent={gateMatComponent} />}
         </group>
@@ -511,7 +256,6 @@ function AnimatedGate({ el, woodColor, woodNormal, woodColorHoriz, woodNormalHor
     <group ref={ref} position={[(el.x || 0) * 0.01, (el.y || 0) * 0.01, 0]}>
       <group position={[0, elH, 0]}>
         <mesh position={[0, -elH / 2, 0]} castShadow receiveShadow><boxGeometry args={[elW - 0.02, elH - 0.02, thick]} />{gateMatComponent}</mesh>
-        <ProfileReliefSurface width={elW - 0.028} height={elH - 0.028} profile={gateProfile} position={[0, -elH / 2, thick / 2 + 0.002]} color={gateHex} colorMap={activeColorMap} normalMap={activeNormalMap} appearance={getColorAppearance(isWood, config.gateColor, colors)} isWood={isWood} />
         <group position={[handleXOffset, -elH + 0.25, thick / 2 + 0.025]}><mesh><sphereGeometry args={[0.028, 16, 16]} /><meshStandardMaterial color="#333" roughness={0.5} metalness={0.8} /></mesh><mesh position={[0, -0.05, 0]}><cylinderGeometry args={[0.012, 0.012, 0.1, 8]} /><meshStandardMaterial color="#333" roughness={0.5} /></mesh></group>
         {el.hasDoor && <DoorInGate xOffset={elW / 4} yOffset={-elH + 0.95} thick={thick} gateMatComponent={gateMatComponent} />}
       </group>
@@ -541,7 +285,7 @@ export default function GarageModel({ config, colors = [], roofOnly = false, hid
   const gableCenterX = sharedRoof ? ((sharedRoof.minX+sharedRoof.maxX)/2-worldX)/100 : centerX;
 
   const [woodNormalSource, premiumWoodSource, walnutWoodSource, roofTileSource] = useTexture([
-    '/textures/drewno-normal-light-v3.webp',
+    WOOD_NORMAL_TEXTURE,
     GOLDEN_OAK_TEXTURE,
     DARK_WALNUT_TEXTURE,
     '/textures/blachodachowka-light-v3.webp',
@@ -667,16 +411,43 @@ export default function GarageModel({ config, colors = [], roofOnly = false, hid
     roofTileTexture.dispose();
   }, [woodColor, woodColorHoriz, walnutColor, walnutColorHoriz, woodNormal, woodNormalHoriz, roofTileTexture]);
 
-  const profileTextures = useMemo(() => {
-    return PROFILE_TYPES.reduce((textures, profile) => {
-      textures[profile] = createProfileBumpTexture(profile);
-      return textures;
-    }, {} as Record<SheetProfile, THREE.Texture>);
+  // Profil blachy jako mapa normalnych + okluzji (zamiast setek żeber z geometrii):
+  // naturalne cieniowanie fal, brak migotania i dużo mniej trójkątów na telefonie.
+  const sheetMaps = useMemo(() => {
+    const anisotropy = getThreePerformanceProfile().lowPower ? 2 : 6;
+    const base = Object.fromEntries(PROFILE_TYPES.map(profile => [profile, createSheetProfileMaps(profile, anisotropy)])) as Record<SheetProfile, SheetProfileMaps>;
+    const cache = new Map<string, ReturnType<typeof fitSheetProfileMaps>>();
+    const decorCache = new Map<string, THREE.Texture>();
+    return {
+      base,
+      /** Dekor w skali rzeczywistej na powierzchni o UV 0..1 (skrzydło bramy, drzwi). */
+      fitDecor(texture: THREE.Texture | undefined, width: number, height: number) {
+        if (!texture) return undefined;
+        const key = `${texture.uuid}|${width.toFixed(3)}|${height.toFixed(3)}`;
+        let fitted = decorCache.get(key);
+        if (!fitted) {
+          fitted = texture.clone();
+          fitted.repeat.set(texture.repeat.x * width, texture.repeat.y * height);
+          fitted.needsUpdate = true;
+          decorCache.set(key, fitted);
+        }
+        return fitted;
+      },
+      fit(profile: SheetProfile, width: number, height: number) {
+        const key = `${profile}|${width.toFixed(3)}|${height.toFixed(3)}`;
+        let maps = cache.get(key);
+        if (!maps) { maps = fitSheetProfileMaps(base[profile] || base['pionowe-t7'], width, height); cache.set(key, maps); }
+        return maps;
+      },
+      dispose() {
+        cache.forEach(maps => { maps.normal.dispose(); maps.ao.dispose(); });
+        decorCache.forEach(texture => texture.dispose());
+        Object.values(base).forEach(maps => { maps.normal.dispose(); maps.ao.dispose(); });
+      },
+    };
   }, []);
-
-  useEffect(() => () => {
-    Object.values(profileTextures).forEach(texture => texture.dispose());
-  }, [profileTextures]);
+  useEffect(() => () => sheetMaps.dispose(), [sheetMaps]);
+  const profileTextures = sheetMaps;
 
   const rt = String(config.roofType || '').toLowerCase();
   const isDualFrontBack = rt === 'dual-slope-front-back' || rt.includes('dwuspad-przod-tyl');
@@ -763,44 +534,51 @@ export default function GarageModel({ config, colors = [], roofOnly = false, hid
     shapeOverride?: THREE.Shape,
   ) => {
     if (isPir && shapeOverride) return null;
-    const profile = (config.wallProfile || 'pionowe-t7') as SheetProfile;
-    const depthDirection: 1 | -1 = isLeftWall ? -1 : 1;
+    if (!isPir) return null; // fale blachy daje mapa normalnych materiału ściany
     const surfaceZ = isLeftWall ? -0.002 : t + 0.002;
-    const shape = shapeOverride || (isSide ? createGarageSideShape(wall === 'right')
-      : wall === 'back' ? createGarageBackShape() : createGarageFrontShape());
-    const outline: ProfilePoint[] = shape.getPoints().map(p => [p.x - (isSide ? l/2 : 0), p.y - h/2]);
-    if (outline.length > 1) outline.pop();
 
     return (
       <group position={pos} rotation={[0, rotY, 0]}>
-        {isPir ? <PirPanelJoints
+        <PirPanelJoints
           width={isSide ? l : w} height={h}
           openings={getProfileOpenings(wall, isSide, isLeftWall)}
           position={[isSide ? l / 2 : 0, h / 2, surfaceZ]}
           color={wallHex}
-        /> :
-        <ProfileReliefSurface
-          width={isSide ? l : w}
-          height={h}
-          profile={profile}
-          openings={getProfileOpenings(wall, isSide, isLeftWall)}
-          depthDirection={depthDirection}
-          outline={outline}
-          uvOffset={[isSide ? l / 2 : 0, h / 2]}
-          position={[isSide ? l / 2 : 0, h / 2, surfaceZ]}
-          color={wallHex}
-          colorMap={activeWallColorMap}
-          normalMap={activeWallNormalMap}
-          appearance={getColorAppearance(isWallWood, config.wallColor, colors)}
-          isWood={isWallWood}
-        />}
+        />
       </group>
     );
+  };
+
+  // Ościeżnica wokół otworu: wyraźnie oddziela bramę/drzwi od ściany, także w rzucie 2D.
+  const renderOpeningFrame = (key: string, colorId: string | undefined, xPos: number, elY: number, elW: number, elH: number, withSill: boolean) => {
+    const { hex, isWood, textureUrl } = resolveColor(colorId, colors);
+    const frameColor = isWood ? '#9c9c9c' : `#${new THREE.Color(hex).multiplyScalar(0.62).getHexString()}`;
+    const map = isWood && textureUrl ? materialTextures[textureUrl] : undefined;
+    const f = 0.045, depth = t + 0.03;
+    const pieces: Array<[number, number, number, number]> = [
+      [0, elH / 2 + f / 2, elW + 2 * f, f],
+      [-(elW / 2 + f / 2), 0, f, elH],
+      [elW / 2 + f / 2, 0, f, elH],
+    ];
+    if (withSill) pieces.push([0, -elH / 2 - f / 2, elW + 2 * f, f]);
+    return <group key={`frame-${key}`} position={[xPos, elY + elH / 2, t / 2]}>
+      {pieces.map(([x, y, pw, ph], index) => <mesh key={index} position={[x, y, 0]} castShadow receiveShadow>
+        <boxGeometry args={[pw, ph, depth]} />
+        <meshStandardMaterial color={frameColor} map={map} roughness={0.55} metalness={isWood ? 0.02 : 0.25} />
+      </mesh>)}
+    </group>;
   };
 
   const renderElements = (wall: WallFace, pos: [number, number, number], rotY: number, isSide = false, isLeftWall = false) => {
     return (
       <group position={pos} rotation={[0, rotY, 0]}>
+        {(config.elements || []).filter(e => e.wall === wall && e.type !== 'skylight').map((el) => {
+          const elW = (el.width || 0) * 0.01; const elH = (el.height || 0) * 0.01; const elY = (el.y || 0) * 0.01;
+          let xPos = (el.x || 0) * 0.01;
+          if (isSide) xPos = isLeftWall ? ((l - 2*t) / 2 - (el.x || 0) * 0.01) : ((l - 2*t) / 2 + (el.x || 0) * 0.01);
+          const colorId = el.type === 'gate' ? config.gateColor : el.type === 'door' ? config.doorColor : config.windowColor;
+          return renderOpeningFrame(el.id, colorId, xPos, elY, elW, elH, el.type !== 'gate' && el.type !== 'door');
+        })}
         {(config.elements || []).filter(e => e.wall === wall).map((el) => {
           const elW = (el.width || 0) * 0.01; const elH = (el.height || 0) * 0.01; const elY = (el.y || 0) * 0.01;
           let xPos = (el.x || 0) * 0.01;
@@ -828,16 +606,15 @@ export default function GarageModel({ config, colors = [], roofOnly = false, hid
             const baseDoorWood = doorTexUrl && materialTextures[doorTexUrl] ? materialTextures[doorTexUrl] : woodColor;
             const baseDoorWoodHoriz = doorTexUrl && materialTextures[`${doorTexUrl}_horiz`] ? materialTextures[`${doorTexUrl}_horiz`] : woodColorHoriz;
             const activeColorMap = isDoorWood ? (isHorizontal ? baseDoorWoodHoriz : baseDoorWood) : undefined;
-            const activeNormalMap = isDoorWood ? (isHorizontal ? woodNormalHoriz : woodNormal) : undefined;
-            const doorProfileMap = profileTextures[config.doorProfile] || profileTextures['pionowe-t7'];
+            const doorProfileMap = sheetMaps.fit((config.doorProfile || 'pionowe-t7') as SheetProfile, elW, elH);
+            const doorColorMap = sheetMaps.fitDecor(activeColorMap, elW, elH);
             const isLeftHinged = el.hingeSide === 'left';
             const handleXOffset = isLeftHinged ? (elW / 2 - 0.1) : -(elW / 2 - 0.1);
             const hingeXOffset = isLeftHinged ? -(elW / 2 - 0.02) : (elW / 2 - 0.02);
 
             return (
               <group key={el.id} position={[xPos, elY + elH / 2, t / 2]}>
-                <mesh castShadow receiveShadow><boxGeometry args={[elW - 0.02, elH - 0.02, t + 0.01]} /><meshStandardMaterial key={`door-${config.doorColor}-${config.doorProfile}`} map={activeColorMap} normalMap={activeNormalMap} normalScale={isDoorWood ? new THREE.Vector2(0.14, 0.14) : undefined} bumpMap={doorProfileMap} bumpScale={0.018} color={isDoorWood ? '#ffffff' : doorHex} {...getColorAppearance(isDoorWood, config.doorColor, colors)} /></mesh>
-                <ProfileReliefSurface width={elW - 0.028} height={elH - 0.028} profile={(config.doorProfile || 'pionowe-t7') as SheetProfile} position={[0, 0, (t + 0.01) / 2 + 0.002]} color={doorHex} colorMap={activeColorMap} normalMap={activeNormalMap} appearance={getColorAppearance(isDoorWood, config.doorColor, colors)} isWood={isDoorWood} />
+                <mesh castShadow receiveShadow><boxGeometry args={[elW - 0.02, elH - 0.02, t + 0.01]} /><meshStandardMaterial key={`door-${config.doorColor}-${config.doorProfile}`} map={doorColorMap} normalMap={doorProfileMap.normal} aoMap={doorProfileMap.ao} aoMapIntensity={0.9} color={isDoorWood ? '#ffffff' : doorHex} {...getColorAppearance(isDoorWood, config.doorColor, colors)} /></mesh>
                 <group position={[handleXOffset, 0, t / 2 + 0.025]}><mesh><sphereGeometry args={[0.028, 16, 16]} /><meshStandardMaterial color="#333" roughness={0.5} metalness={0.8} /></mesh><mesh position={[0, -0.05, 0]}><cylinderGeometry args={[0.012, 0.012, 0.1, 8]} /><meshStandardMaterial color="#333" roughness={0.5} /></mesh></group>
                 <mesh position={[hingeXOffset, elH / 3, t / 2 + 0.01]}><boxGeometry args={[0.02, 0.08, 0.02]} /><meshStandardMaterial color="#333" /></mesh>
                 <mesh position={[hingeXOffset, -elH / 3, t / 2 + 0.01]}><boxGeometry args={[0.02, 0.08, 0.02]} /><meshStandardMaterial color="#333" /></mesh>
@@ -1007,10 +784,10 @@ export default function GarageModel({ config, colors = [], roofOnly = false, hid
   const baseWallWood = wallTexUrl && materialTextures[wallTexUrl] ? materialTextures[wallTexUrl] : woodColor;
   const baseWallWoodHoriz = wallTexUrl && materialTextures[`${wallTexUrl}_horiz`] ? materialTextures[`${wallTexUrl}_horiz`] : woodColorHoriz;
   const activeWallColorMap = isWallWood ? (isWallHorizontal ? baseWallWoodHoriz : baseWallWood) : undefined;
-  const activeWallNormalMap = isWallWood ? (isWallHorizontal ? woodNormalHoriz : woodNormal) : undefined;
-  const wallProfileMap = profileTextures[config.wallProfile] || profileTextures['pionowe-t7'];
+  // UV ścian są w metrach, więc moduł 1×1 m daje dokładny rozstaw fal.
+  const wallProfileMap = sheetMaps.fit((config.wallProfile || 'pionowe-t7') as SheetProfile, 1, 1);
   
-  const wallMaterialComponent = <meshStandardMaterial key={`wall-${config.wallColor}-${config.wallProfile}-${isPir}`} map={activeWallColorMap} normalMap={activeWallNormalMap} normalScale={isWallWood ? new THREE.Vector2(0.14, 0.14) : undefined} bumpMap={isPir ? undefined : wallProfileMap} bumpScale={0.018} color={isWallWood ? '#ffffff' : wallHex} {...getColorAppearance(isWallWood, config.wallColor, colors)} side={THREE.DoubleSide} />;
+  const wallMaterialComponent = <meshStandardMaterial key={`wall-${config.wallColor}-${config.wallProfile}-${isPir}`} map={activeWallColorMap} normalMap={isPir ? undefined : wallProfileMap.normal} aoMap={isPir ? undefined : wallProfileMap.ao} aoMapIntensity={0.9} color={isWallWood ? '#ffffff' : wallHex} {...getColorAppearance(isWallWood, config.wallColor, colors)} side={THREE.DoubleSide} />;
 
   const carportMaterialKey = JSON.stringify({
     left: getCarportSettings(config, 'left').postColor,

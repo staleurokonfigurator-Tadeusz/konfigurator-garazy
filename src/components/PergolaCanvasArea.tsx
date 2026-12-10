@@ -7,6 +7,7 @@ import PergolaModel from './PergolaModel';
 import { Suspense, useEffect, useMemo, useRef } from 'react';
 import * as THREE from 'three';
 import { getThreePerformanceProfile } from '@/lib/threePerformance';
+import { ProductViewExtras, SimpleGround, ViewerShell, useViewerState } from './ViewerKit';
 
 interface CanvasAreaProps {
   config: GarageConfig;
@@ -49,7 +50,7 @@ function ARExporter({ isGenerating, onExport }: { isGenerating: boolean; onExpor
       try {
         const { GLTFExporter } = await import('three/examples/jsm/exporters/GLTFExporter.js');
         const exporter = new GLTFExporter();
-        const modelGroup = scene;
+        const modelGroup = scene.getObjectByName('productModelGroup') || scene;
         
         exporter.parse(
           modelGroup,
@@ -79,7 +80,12 @@ function ARExporter({ isGenerating, onExport }: { isGenerating: boolean; onExpor
 
 export default function PergolaCanvasArea({ config, selectedWall, colors = [], isGeneratingAR = false, onExportAR }: CanvasAreaProps) {
   const renderProfile = useMemo(() => getThreePerformanceProfile(), []);
+  const [viewer, setViewer] = useViewerState();
+  const plan = viewer.mode === '2d';
+  const w = config.width / 100, l = config.length / 100;
+  const bounds = { minX: -w / 2, maxX: w / 2, minZ: -l / 2, maxZ: l / 2, height: config.height / 100 + 0.2 };
   return (
+    <ViewerShell state={viewer} setState={setViewer} hideToolbar={isGeneratingAR} fileName="pergola-staleuro">
     <Canvas frameloop="demand" dpr={renderProfile.dpr} performance={{ min: renderProfile.lowPower ? 0.35 : 0.5 }} gl={{ preserveDrawingBuffer: true, powerPreference: renderProfile.lowPower ? 'default' : 'high-performance', antialias: renderProfile.antialias }} onCreated={({ gl }) => { gl.outputColorSpace = THREE.SRGBColorSpace; gl.toneMapping = THREE.ACESFilmicToneMapping; gl.toneMappingExposure = 1; }} shadows={{ type: THREE.PCFShadowMap }} camera={{ position: [5, 3, 7], fov: 50 }} className="w-full h-full">
       <ambientLight intensity={0.28} />
       <hemisphereLight args={['#dbeafe', '#544b3e', 0.55]} />
@@ -87,12 +93,15 @@ export default function PergolaCanvasArea({ config, selectedWall, colors = [], i
       <directionalLight position={[-8, 7, -5]} intensity={0.32} color="#c7d2fe" />
 
       <Suspense fallback={null}>
-        <PergolaModel config={config} colors={colors} />
+        <group name="productModelGroup"><PergolaModel config={config} colors={colors} /></group>
+        {!plan && <SimpleGround />}
+        <ProductViewExtras viewer={viewer} bounds={bounds} wallHeight={config.height / 100} />
       </Suspense>
 
-      <CameraRig selectedWall={selectedWall} config={config} />
+      {!plan && <CameraRig selectedWall={selectedWall} config={config} />}
       
       {isGeneratingAR && onExportAR && <ARExporter isGenerating={isGeneratingAR} onExport={onExportAR} />}
     </Canvas>
+    </ViewerShell>
   );
 }
