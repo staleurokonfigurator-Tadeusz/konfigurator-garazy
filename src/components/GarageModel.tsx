@@ -13,7 +13,7 @@ import PirPanelJoints from './PirPanelJoints';
 import { getCarportSides, getCarportSettings, getCarportLayout, type CarportSide } from '@/lib/garageExtras';
 import { isPirGarage } from '@/lib/garageMaterial';
 import { getSheetAppearance } from '@/lib/surfaceAppearance';
-import { createSheetProfileMaps, fitSheetProfileMaps, type SheetProfileMaps } from '@/lib/sheetProfileTextures';
+import { createSheetProfileMaps, fitSheetProfileMaps, sheetReliefStrength, type SheetProfileMaps } from '@/lib/sheetProfileTextures';
 import { GOLDEN_OAK_TEXTURE, DARK_WALNUT_TEXTURE, WOOD_NORMAL_TEXTURE } from '@/lib/woodTextures';
 
 function getColorAppearance(isWood: boolean, colorId: string | undefined, colors: { id: string; type?: string }[]) {
@@ -196,7 +196,7 @@ function SectionalGate({ el, woodColor, woodNormal, woodColorHoriz, woodNormalHo
         <group key={i} position={[0, i * panelH + panelH / 2, 0]}>
           <mesh castShadow receiveShadow>
             <boxGeometry args={[elW - 0.02, panelH - 0.005, thick]} />
-            <meshStandardMaterial key={`sectional-${config.gateColor}-${gateProfile}`} map={panelColorMap} normalMap={profileMap.normal} aoMap={profileMap.ao} aoMapIntensity={0.9} color={isWood ? '#ffffff' : gateHex} {...getColorAppearance(isWood, config.gateColor, colors)} />
+            <meshStandardMaterial key={`sectional-${config.gateColor}-${gateProfile}`} map={panelColorMap} normalMap={profileMap.normal} aoMap={profileMap.ao} {...sheetReliefStrength(isWood)} color={isWood ? '#ffffff' : gateHex} {...getColorAppearance(isWood, config.gateColor, colors)} />
           </mesh>
           {/* Szczelina między panelami bramy segmentowej. */}
           <mesh position={[0, panelH / 2 - 0.002, thick / 2 + 0.001]}><boxGeometry args={[elW - 0.03, 0.006, 0.004]} /><meshStandardMaterial color="#1c1c1c" roughness={0.9} /></mesh>
@@ -232,7 +232,7 @@ function AnimatedGate({ el, woodColor, woodNormal, woodColorHoriz, woodNormalHor
   const profileMap = profileTextures.fit(gateProfile, el.gateType === 'swing' ? elW / 2 : elW, elH);
   const leafColorMap = profileTextures.fitDecor(activeColorMap, el.gateType === 'swing' ? elW / 2 : elW, elH);
 
-  const gateMatComponent = <meshStandardMaterial key={`gate-${config.gateColor}-${gateProfile}`} map={leafColorMap} normalMap={profileMap.normal} aoMap={profileMap.ao} aoMapIntensity={0.9} color={isWood ? '#ffffff' : gateHex} {...getColorAppearance(isWood, config.gateColor, colors)} />;
+  const gateMatComponent = <meshStandardMaterial key={`gate-${config.gateColor}-${gateProfile}`} map={leafColorMap} normalMap={profileMap.normal} aoMap={profileMap.ao} {...sheetReliefStrength(isWood)} color={isWood ? '#ffffff' : gateHex} {...getColorAppearance(isWood, config.gateColor, colors)} />;
   const isLeftHinged = el.hingeSide === 'left';
   const handleXOffset = isLeftHinged ? (elW / 2 - 0.1) : -(elW / 2 - 0.1);
 
@@ -614,7 +614,7 @@ export default function GarageModel({ config, colors = [], roofOnly = false, hid
 
             return (
               <group key={el.id} position={[xPos, elY + elH / 2, t / 2]}>
-                <mesh castShadow receiveShadow><boxGeometry args={[elW - 0.02, elH - 0.02, t + 0.01]} /><meshStandardMaterial key={`door-${config.doorColor}-${config.doorProfile}`} map={doorColorMap} normalMap={doorProfileMap.normal} aoMap={doorProfileMap.ao} aoMapIntensity={0.9} color={isDoorWood ? '#ffffff' : doorHex} {...getColorAppearance(isDoorWood, config.doorColor, colors)} /></mesh>
+                <mesh castShadow receiveShadow><boxGeometry args={[elW - 0.02, elH - 0.02, t + 0.01]} /><meshStandardMaterial key={`door-${config.doorColor}-${config.doorProfile}`} map={doorColorMap} normalMap={doorProfileMap.normal} aoMap={doorProfileMap.ao} {...sheetReliefStrength(isDoorWood)} color={isDoorWood ? '#ffffff' : doorHex} {...getColorAppearance(isDoorWood, config.doorColor, colors)} /></mesh>
                 <group position={[handleXOffset, 0, t / 2 + 0.025]}><mesh><sphereGeometry args={[0.028, 16, 16]} /><meshStandardMaterial color="#333" roughness={0.5} metalness={0.8} /></mesh><mesh position={[0, -0.05, 0]}><cylinderGeometry args={[0.012, 0.012, 0.1, 8]} /><meshStandardMaterial color="#333" roughness={0.5} /></mesh></group>
                 <mesh position={[hingeXOffset, elH / 3, t / 2 + 0.01]}><boxGeometry args={[0.02, 0.08, 0.02]} /><meshStandardMaterial color="#333" /></mesh>
                 <mesh position={[hingeXOffset, -elH / 3, t / 2 + 0.01]}><boxGeometry args={[0.02, 0.08, 0.02]} /><meshStandardMaterial color="#333" /></mesh>
@@ -787,7 +787,7 @@ export default function GarageModel({ config, colors = [], roofOnly = false, hid
   // UV ścian są w metrach, więc moduł 1×1 m daje dokładny rozstaw fal.
   const wallProfileMap = sheetMaps.fit((config.wallProfile || 'pionowe-t7') as SheetProfile, 1, 1);
   
-  const wallMaterialComponent = <meshStandardMaterial key={`wall-${config.wallColor}-${config.wallProfile}-${isPir}`} map={activeWallColorMap} normalMap={isPir ? undefined : wallProfileMap.normal} aoMap={isPir ? undefined : wallProfileMap.ao} aoMapIntensity={0.9} color={isWallWood ? '#ffffff' : wallHex} {...getColorAppearance(isWallWood, config.wallColor, colors)} side={THREE.DoubleSide} />;
+  const wallMaterialComponent = <meshStandardMaterial key={`wall-${config.wallColor}-${config.wallProfile}-${isPir}`} map={activeWallColorMap} normalMap={isPir ? undefined : wallProfileMap.normal} aoMap={isPir ? undefined : wallProfileMap.ao} {...sheetReliefStrength(isWallWood)} color={isWallWood ? '#ffffff' : wallHex} {...getColorAppearance(isWallWood, config.wallColor, colors)} side={THREE.DoubleSide} />;
 
   const carportMaterialKey = JSON.stringify({
     left: getCarportSettings(config, 'left').postColor,
