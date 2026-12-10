@@ -1,0 +1,231 @@
+"use client";
+
+import { useEffect, useMemo, useState, type ReactNode } from 'react';
+import { v4 as uuidv4 } from 'uuid';
+import { Check, Copy, Info, LayoutTemplate, Link2, RotateCcw, Share2, X } from 'lucide-react';
+import type { GarageConfig } from '@/types';
+import { CAR_SPECS, GARAGE_PRESETS, getCarFit, getGarageFacts, type CarType, type FitLevel } from '@/lib/garagePresets';
+import { buildShareUrl, encodeShareConfig } from '@/lib/projectShare';
+import { getAssemblyLayout } from '@/lib/garageAssembly';
+import { getCarportLayout } from '@/lib/garageExtras';
+
+/* ------------------------------------------------------------------ */
+/* Wspólne                                                             */
+/* ------------------------------------------------------------------ */
+
+function Dialog({ title, onClose, children, wide = false }: { title: string; onClose: () => void; children: ReactNode; wide?: boolean }) {
+  useEffect(() => {
+    const onKey = (event: KeyboardEvent) => { if (event.key === 'Escape') onClose(); };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [onClose]);
+  return <div className="fixed inset-0 z-[10000] flex items-end justify-center bg-zinc-950/60 p-0 backdrop-blur-sm md:items-center md:p-6" onClick={onClose}>
+    <div role="dialog" aria-modal="true" aria-label={title} onClick={event => event.stopPropagation()}
+      className={`max-h-[92dvh] w-full overflow-y-auto rounded-t-3xl bg-white p-5 shadow-2xl md:rounded-3xl md:p-7 ${wide ? 'md:max-w-3xl' : 'md:max-w-md'}`}>
+      <div className="mb-4 flex items-start justify-between gap-4">
+        <h2 className="text-lg font-black text-zinc-900 md:text-xl">{title}</h2>
+        <button type="button" onClick={onClose} aria-label="Zamknij" className="rounded-full p-2 text-zinc-500 hover:bg-zinc-100"><X size={20} /></button>
+      </div>
+      {children}
+    </div>
+  </div>;
+}
+
+const formatPrice = (value: number) => new Intl.NumberFormat('pl-PL', { maximumFractionDigits: 0 }).format(value) + ' zł';
+const fitColor: Record<FitLevel, string> = { ok: 'text-emerald-600', tight: 'text-amber-600', no: 'text-red-600' };
+const fitDot: Record<FitLevel, string> = { ok: 'bg-emerald-500', tight: 'bg-amber-500', no: 'bg-red-500' };
+
+/* ------------------------------------------------------------------ */
+/* Gotowe układy + powierzchnia                                        */
+/* ------------------------------------------------------------------ */
+
+export function QuickStartCard({ config, setConfig, isReadOnly }: { config: GarageConfig; setConfig: (next: GarageConfig) => void; isReadOnly: boolean }) {
+  const facts = useMemo(() => getGarageFacts(config), [config]);
+  const [open, setOpen] = useState(true);
+  return <section className="mb-4 overflow-hidden rounded-2xl border border-zinc-100 bg-zinc-50 shadow-sm">
+    <button type="button" onClick={() => setOpen(value => !value)} className="flex w-full items-center justify-between gap-3 p-4 text-left md:p-5">
+      <span className="flex items-center gap-2 text-base font-black text-zinc-900"><LayoutTemplate size={20} className="text-[var(--theme)]" />Szybki start</span>
+      <span className="text-xs font-bold text-zinc-500">{facts.builtArea.toLocaleString('pl-PL')} m² · {facts.carSpaces} {facts.carSpaces === 1 ? 'miejsce' : facts.carSpaces >= 2 && facts.carSpaces <= 4 ? 'miejsca' : 'miejsc'} na auto</span>
+    </button>
+    {open && <div className="space-y-4 border-t border-zinc-100 bg-white p-4 md:p-5">
+      {!isReadOnly && <div>
+        <p className="mb-2 text-[11px] font-black uppercase tracking-[0.14em] text-zinc-500">Gotowe układy</p>
+        <div className="grid grid-cols-2 gap-2">
+          {GARAGE_PRESETS.map(preset => <button key={preset.id} type="button"
+            onClick={() => {
+              if (!window.confirm(`Zastosować układ „${preset.label}”? Wymiary i otwory zostaną zastąpione, kolory zostają.`)) return;
+              setConfig(preset.apply(config, uuidv4));
+            }}
+            className="rounded-xl border border-zinc-200 bg-zinc-50 px-3 py-2.5 text-left transition-colors hover:border-[var(--theme)] hover:bg-white">
+            <span className="block text-sm font-black text-zinc-900">{preset.label}</span>
+            <span className="block text-[11px] font-semibold text-zinc-500">{preset.hint}</span>
+          </button>)}
+        </div>
+      </div>}
+      <div className="grid grid-cols-2 gap-2">
+        <div className="rounded-xl bg-zinc-50 p-3"><p className="text-[10px] font-black uppercase tracking-wider text-zinc-500">Powierzchnia zabudowy</p><p className="text-xl font-black text-zinc-900">{facts.builtArea.toLocaleString('pl-PL')} m²</p>{facts.builtArea !== facts.garageArea && <p className="text-[11px] text-zinc-500">w tym garaż {facts.garageArea.toLocaleString('pl-PL')} m²</p>}</div>
+        <div className="rounded-xl bg-zinc-50 p-3"><p className="text-[10px] font-black uppercase tracking-wider text-zinc-500">Miejsca na auta</p><p className="text-xl font-black text-zinc-900">{facts.carSpaces}</p><p className="text-[11px] text-zinc-500">bramy od 230 cm i wiaty</p></div>
+      </div>
+      <p className={`flex gap-2 rounded-xl p-3 text-[12px] leading-relaxed ${facts.over35 ? 'bg-amber-50 text-amber-900' : 'bg-emerald-50 text-emerald-900'}`}>
+        <Info size={16} className="mt-0.5 shrink-0" />
+        <span>{facts.over35
+          ? 'Powyżej 35 m² powierzchni zabudowy garaż zwykle wymaga pozwolenia na budowę.'
+          : 'Wolnostojący, parterowy garaż do 35 m² powierzchni zabudowy zwykle wymaga tylko zgłoszenia.'} Warunki (m.in. liczba obiektów na działce, odległości od granicy) potwierdź w starostwie lub urzędzie miasta.</span>
+      </p>
+    </div>}
+  </section>;
+}
+
+/* ------------------------------------------------------------------ */
+/* Auto w garażu                                                       */
+/* ------------------------------------------------------------------ */
+
+export function CarFitBadge({ config, carType }: { config: GarageConfig; carType: CarType }) {
+  const fit = getCarFit(config, carType);
+  const car = CAR_SPECS[carType];
+  return <div className="pointer-events-auto max-w-[min(100%,20rem)] rounded-2xl border border-zinc-200 bg-white/95 p-3 shadow-xl backdrop-blur">
+    <p className={`text-[13px] font-black ${fitColor[fit.level]}`}>
+      {fit.level === 'ok' ? 'Auto się mieści' : fit.level === 'tight' ? 'Mieści się, ale ciasno' : 'Auto się nie mieści'}
+    </p>
+    <p className="mb-1.5 text-[11px] font-semibold text-zinc-500">{car.label} {(car.length / 100).toLocaleString('pl-PL')} × {(car.width / 100).toLocaleString('pl-PL')} m</p>
+    <ul className="space-y-1">
+      {fit.lines.map(line => <li key={line.text} className="flex items-center gap-2 text-[11.5px] font-semibold text-zinc-700"><span className={`h-2 w-2 shrink-0 rounded-full ${fitDot[line.level]}`} />{line.text}</li>)}
+    </ul>
+  </div>;
+}
+
+/* ------------------------------------------------------------------ */
+/* Udostępnianie                                                       */
+/* ------------------------------------------------------------------ */
+
+export function ShareDialog({ config, pageUrl, productType, onClose }: { config: GarageConfig; pageUrl: string; productType: string; onClose: () => void }) {
+  const [url, setUrl] = useState('');
+  const [qr, setQr] = useState('');
+  const [copied, setCopied] = useState(false);
+  const [error, setError] = useState('');
+  useEffect(() => {
+    let cancelled = false;
+    (async () => {
+      try {
+        const code = await encodeShareConfig(config);
+        const link = buildShareUrl(pageUrl, productType, code);
+        const QRCode = await import('qrcode');
+        const image = await QRCode.toDataURL(link, { errorCorrectionLevel: 'L', margin: 1, width: 360 });
+        if (!cancelled) { setUrl(link); setQr(image); }
+      } catch {
+        if (!cancelled) setError('Nie udało się przygotować linku. Spróbuj ponownie.');
+      }
+    })();
+    return () => { cancelled = true; };
+  }, [config, pageUrl, productType]);
+
+  const copy = async () => {
+    try { await navigator.clipboard.writeText(url); }
+    catch {
+      const field = document.getElementById('share-link-field') as HTMLInputElement | null;
+      field?.select();
+      document.execCommand('copy');
+    }
+    setCopied(true);
+    window.setTimeout(() => setCopied(false), 2000);
+  };
+  const share = async () => {
+    try { await navigator.share({ title: 'Mój projekt garażu', text: 'Zobacz mój projekt garażu', url }); } catch { /* anulowano */ }
+  };
+  const canShare = typeof navigator !== 'undefined' && typeof navigator.share === 'function';
+
+  return <Dialog title="Udostępnij projekt" onClose={onClose}>
+    <p className="mb-4 text-sm text-zinc-600">Link otwiera dokładnie ten garaż w konfiguratorze. Można go dalej zmieniać – Twój projekt pozostaje bez zmian.</p>
+    {error && <p className="mb-3 rounded-xl bg-red-50 p-3 text-sm font-semibold text-red-700">{error}</p>}
+    {!url && !error && <div className="flex h-40 items-center justify-center"><div className="h-8 w-8 animate-spin rounded-full border-4 border-[var(--theme)] border-t-transparent" /></div>}
+    {url && <>
+      <div className="mb-3 flex gap-2">
+        <input id="share-link-field" readOnly value={url} onFocus={event => event.currentTarget.select()} className="min-w-0 flex-1 rounded-xl border border-zinc-300 bg-zinc-50 px-3 py-2.5 text-xs text-zinc-700" />
+        <button type="button" onClick={copy} className="flex shrink-0 items-center gap-1.5 rounded-xl bg-zinc-900 px-3 py-2.5 text-sm font-bold text-white">{copied ? <Check size={16} /> : <Copy size={16} />}{copied ? 'Skopiowano' : 'Kopiuj'}</button>
+      </div>
+      {canShare && <button type="button" onClick={share} className="mb-4 flex w-full items-center justify-center gap-2 rounded-xl bg-[var(--theme)] py-3 text-sm font-bold text-white"><Share2 size={16} />Wyślij przez telefon</button>}
+      <div className="flex flex-col items-center rounded-2xl bg-zinc-50 p-4">
+        {/* eslint-disable-next-line @next/next/no-img-element */}
+        <img src={qr} alt="Kod QR z linkiem do projektu" className="h-44 w-44 rounded-lg bg-white p-1" />
+        <p className="mt-2 text-center text-xs text-zinc-500">Zeskanuj telefonem, aby otworzyć projekt</p>
+      </div>
+    </>}
+  </Dialog>;
+}
+
+/* ------------------------------------------------------------------ */
+/* Porównanie wariantów                                                */
+/* ------------------------------------------------------------------ */
+
+export interface SavedVariant { config: GarageConfig; image: string; price: number; savedAt: number }
+
+const roofLabels: Record<string, string> = {
+  'dual-slope': 'Dwuspadowy prawo–lewo', 'dual-slope-front-back': 'Dwuspadowy przód–tył',
+  'slope-front': 'Spad w przód', 'slope-back': 'Spad w tył', 'slope-left': 'Spad w lewo', 'slope-right': 'Spad w prawo',
+};
+const gateLabels: Record<string, string> = { 'up-and-over': 'uchylna', swing: 'dwuskrzydłowa', sectional: 'segmentowa' };
+
+function describe(config: GarageConfig, colorLabel: (id?: string) => string) {
+  const layout = getAssemblyLayout(config);
+  const units = [layout.first, ...(layout.second ? [layout.second] : [])];
+  const gates = units.flatMap(unit => unit.elements.filter(el => el.type === 'gate')).map(el => `${gateLabels[el.gateType || ''] || 'brama'} ${el.width}×${el.height}`);
+  const others = units.flatMap(unit => unit.elements.filter(el => el.type !== 'gate'));
+  const carports = units.map(unit => getCarportLayout(unit)).reduce((sum, sides) => sum + sides.left + sides.right, 0) + (layout.second ? layout.gap : 0);
+  return [
+    ['Wymiary', `${layout.width} × ${layout.length} cm, H ${layout.height} cm`],
+    ['Dach', roofLabels[config.roofType] || config.roofType],
+    ['Materiał', config.buildingMaterial === 'pir' ? 'Płyta warstwowa PIR' : 'Blacha'],
+    ['Kolor ścian', colorLabel(config.wallColor)],
+    ['Kolor bram', colorLabel(config.gateColor)],
+    ['Bramy', gates.join(', ') || 'brak'],
+    ['Drzwi, okna, świetliki', others.length ? String(others.length) : 'brak'],
+    ['Wiata', carports ? `${carports} cm` : 'brak'],
+  ];
+}
+
+export function CompareDialog({ variant, current, colors, onClose, onRestore, onSave }: {
+  variant: SavedVariant | null; current: SavedVariant; colors: { id: string; label?: string }[];
+  onClose: () => void; onRestore: () => void; onSave: () => void;
+}) {
+  const colorLabel = (id?: string) => colors.find(color => color.id === id)?.label || id || '—';
+  if (!variant) {
+    return <Dialog title="Porównaj warianty" onClose={onClose}>
+      <p className="mb-4 text-sm text-zinc-600">Zapamiętaj obecny projekt jako wariant A, a potem zmieniaj go dowolnie (np. kolor, wiata, bramy). W każdej chwili zobaczysz oba warianty obok siebie z cenami.</p>
+      <button type="button" onClick={onSave} className="w-full rounded-xl bg-[var(--theme)] py-3 text-sm font-bold text-white">Zapamiętaj jako wariant A</button>
+    </Dialog>;
+  }
+  const a = describe(variant.config, colorLabel), b = describe(current.config, colorLabel);
+  const diff = current.price - variant.price;
+  return <Dialog title="Porównanie wariantów" onClose={onClose} wide>
+    <div className="grid grid-cols-2 gap-3">
+      {[['Wariant A (zapamiętany)', variant], ['Wariant B (obecny)', current]].map(([label, item]) => {
+        const v = item as SavedVariant;
+        return <div key={label as string} className="min-w-0">
+          <p className="mb-1.5 text-[11px] font-black uppercase tracking-wider text-zinc-500">{label as string}</p>
+          {/* eslint-disable-next-line @next/next/no-img-element */}
+          {v.image ? <img src={v.image} alt={label as string} className="aspect-[4/3] w-full rounded-xl bg-zinc-100 object-cover" /> : <div className="aspect-[4/3] w-full rounded-xl bg-zinc-100" />}
+          <p className="mt-2 text-xl font-black text-zinc-900 md:text-2xl">{formatPrice(v.price)}</p>
+        </div>;
+      })}
+    </div>
+    <p className={`mt-2 text-sm font-bold ${diff > 0 ? 'text-amber-700' : diff < 0 ? 'text-emerald-700' : 'text-zinc-500'}`}>
+      {diff === 0 ? 'Oba warianty mają tę samą cenę.' : `Wariant B jest ${diff > 0 ? 'droższy' : 'tańszy'} o ${formatPrice(Math.abs(diff))}.`}
+    </p>
+    <div className="mt-4 overflow-hidden rounded-xl border border-zinc-200">
+      {a.map(([label, valueA], index) => {
+        const valueB = b[index][1];
+        const changed = valueA !== valueB;
+        return <div key={label} className={`grid grid-cols-[7rem_1fr_1fr] gap-2 border-b border-zinc-100 px-3 py-2 text-[12px] last:border-0 md:grid-cols-[10rem_1fr_1fr] ${changed ? 'bg-amber-50' : ''}`}>
+          <span className="font-bold text-zinc-500">{label}</span>
+          <span className="min-w-0 break-words text-zinc-800">{valueA}</span>
+          <span className={`min-w-0 break-words ${changed ? 'font-bold text-zinc-900' : 'text-zinc-800'}`}>{valueB}</span>
+        </div>;
+      })}
+    </div>
+    <p className="mt-2 text-[11px] text-zinc-500">Ceny orientacyjne według cennika konfiguratora. Różnice zaznaczono na żółto.</p>
+    <div className="mt-4 flex flex-col gap-2 md:flex-row">
+      <button type="button" onClick={onRestore} className="flex flex-1 items-center justify-center gap-2 rounded-xl border border-zinc-300 py-3 text-sm font-bold text-zinc-800"><RotateCcw size={16} />Wróć do wariantu A</button>
+      <button type="button" onClick={onSave} className="flex flex-1 items-center justify-center gap-2 rounded-xl bg-zinc-900 py-3 text-sm font-bold text-white"><Link2 size={16} />Zapamiętaj obecny jako A</button>
+    </div>
+  </Dialog>;
+}

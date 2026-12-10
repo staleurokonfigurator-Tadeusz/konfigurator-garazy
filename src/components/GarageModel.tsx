@@ -28,6 +28,8 @@ interface GarageModelProps {
   sharedRoof?: SharedRoofProfile;
   worldX?: number;
   colors?: any[];
+  /** Otwiera wszystkie bramy (przycisk „Otwórz bramy”, podgląd auta). */
+  gatesOpen?: boolean;
 }
 
 const PROFILE_TYPES: SheetProfile[] = ['pionowe-t7', 'poziome-t7', 'pionowe-t14', 'poziome-t14', 'pionowe-t17', 'poziome-t17'];
@@ -263,7 +265,7 @@ function AnimatedGate({ el, woodColor, woodNormal, woodColorHoriz, woodNormalHor
   );
 }
 
-export default function GarageModel({ config, colors = [], roofOnly = false, hideRoof = false, recessWallsOnly = false, sharedRoof, worldX = 0 }: GarageModelProps) {
+export default function GarageModel({ config, colors = [], roofOnly = false, hideRoof = false, recessWallsOnly = false, sharedRoof, worldX = 0, gatesOpen = false }: GarageModelProps) {
   const w = (config.width || 300) * 0.01;
   const l = (config.length || 500) * 0.01;
   const h = (config.height || 210) * 0.01;
@@ -599,7 +601,7 @@ export default function GarageModel({ config, colors = [], roofOnly = false, hid
           } else if (el.type === 'skylight') {
             return <group key={el.id} position={[xPos, elY + elH / 2, t / 2]}><mesh castShadow={false}><boxGeometry args={[elW, elH, 0.01]} /><meshStandardMaterial color="#e0f7fa" opacity={0.4} transparent roughness={0.05} metalness={0.6} side={THREE.DoubleSide} /></mesh></group>;
           } else if (el.type === 'gate') {
-            return <AnimatedGate key={el.id} el={{ ...el, x: xPos * 100 }} woodColor={woodColor} woodNormal={woodNormal} woodColorHoriz={woodColorHoriz} woodNormalHoriz={woodNormalHoriz} profileTextures={profileTextures} config={config} colors={colors} loadedTextures={materialTextures} />;
+            return <AnimatedGate key={el.id} el={{ ...el, x: xPos * 100, isOpen: el.isOpen || gatesOpen }} woodColor={woodColor} woodNormal={woodNormal} woodColorHoriz={woodColorHoriz} woodNormalHoriz={woodNormalHoriz} profileTextures={profileTextures} config={config} colors={colors} loadedTextures={materialTextures} />;
           } else {
             const { hex: doorHex, isWood: isDoorWood, textureUrl: doorTexUrl } = resolveColor(config.doorColor, colors);
             const isHorizontal = config.doorProfile?.startsWith('poziome');
