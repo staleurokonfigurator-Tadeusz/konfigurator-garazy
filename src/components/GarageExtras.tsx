@@ -3,12 +3,13 @@
 import { useEffect, useMemo, useState, type CSSProperties, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import { v4 as uuidv4 } from 'uuid';
-import { Check, Copy, Info, LayoutTemplate, Link2, RotateCcw, Share2, X } from 'lucide-react';
+import { Check, Copy, Info, Layers3, LayoutTemplate, Link2, RotateCcw, Share2, X } from 'lucide-react';
 import type { GarageConfig } from '@/types';
 import { CAR_SPECS, GARAGE_PRESETS, getCarFit, getGarageFacts, type CarType, type FitLevel } from '@/lib/garagePresets';
 import { buildShareUrl, encodeShareConfig } from '@/lib/projectShare';
 import { getAssemblyLayout } from '@/lib/garageAssembly';
 import { getCarportLayout } from '@/lib/garageExtras';
+import { calculateFoundation, DEFAULT_FOUNDATION, foundationShoppingList, type FoundationOptions } from '@/lib/foundation';
 
 /* ------------------------------------------------------------------ */
 /* Wspólne                                                             */
@@ -43,7 +44,7 @@ const fitDot: Record<FitLevel, string> = { ok: 'bg-emerald-500', tight: 'bg-ambe
 /* Gotowe układy + powierzchnia                                        */
 /* ------------------------------------------------------------------ */
 
-export function QuickStartCard({ config, setConfig, isReadOnly }: { config: GarageConfig; setConfig: (next: GarageConfig) => void; isReadOnly: boolean }) {
+export function QuickStartCard({ config, setConfig, isReadOnly, onFoundation }: { config: GarageConfig; setConfig: (next: GarageConfig) => void; isReadOnly: boolean; onFoundation?: () => void }) {
   const facts = useMemo(() => getGarageFacts(config), [config]);
   const [open, setOpen] = useState(true);
   const [pending, setPending] = useState<(typeof GARAGE_PRESETS)[number] | null>(null);
@@ -77,6 +78,10 @@ export function QuickStartCard({ config, setConfig, isReadOnly }: { config: Gara
           ? 'Powyżej 35 m² powierzchni zabudowy garaż zwykle wymaga pozwolenia na budowę.'
           : 'Wolnostojący, parterowy garaż do 35 m² powierzchni zabudowy zwykle wymaga tylko zgłoszenia.'} Warunki (m.in. liczba obiektów na działce, odległości od granicy) potwierdź w starostwie lub urzędzie miasta.</span>
       </p>
+      {onFoundation && <button type="button" onClick={onFoundation} className="flex w-full items-center justify-between gap-3 rounded-xl border border-zinc-200 bg-white px-4 py-3 text-left transition-colors hover:border-[var(--theme)]">
+        <span className="flex items-center gap-3"><span className="flex h-9 w-9 items-center justify-center rounded-lg bg-zinc-100 text-zinc-700"><Layers3 size={18} /></span><span><span className="block text-sm font-black text-zinc-900">Policz fundament</span><span className="block text-[11px] font-semibold text-zinc-500">beton, siatka, podsypka i koszt betonu</span></span></span>
+        <span className="text-lg font-black text-[var(--theme)]">›</span>
+      </button>}
     </div>}
     {confirmPreset}
   </section>;
@@ -247,5 +252,85 @@ export function CompareDialog({ variant, current, colors, onClose, onRestore, on
       <button type="button" onClick={onRestore} className="flex flex-1 items-center justify-center gap-2 rounded-xl border border-zinc-300 py-3 text-sm font-bold text-zinc-800"><RotateCcw size={16} />Wróć do wariantu A</button>
       <button type="button" onClick={onSave} className="flex flex-1 items-center justify-center gap-2 rounded-xl bg-zinc-900 py-3 text-sm font-bold text-white"><Link2 size={16} />Zapamiętaj obecny jako A</button>
     </div>
+  </Dialog>;
+}
+
+/* ------------------------------------------------------------------ */
+/* Kalkulator fundamentu                                               */
+/* ------------------------------------------------------------------ */
+
+const FOUNDATION_KEY = 'garage-foundation-options';
+
+function Segmented<T extends string | number>({ value, options, onChange }: { value: T; options: { value: T; label: string }[]; onChange: (value: T) => void }) {
+  return <div className="flex gap-1 rounded-xl bg-zinc-100 p-1">
+    {options.map(option => <button key={String(option.value)} type="button" onClick={() => onChange(option.value)}
+      className={`flex-1 rounded-lg px-2 py-2 text-[12px] font-bold transition-colors ${value === option.value ? 'bg-white text-zinc-900 shadow-sm' : 'text-zinc-500 hover:text-zinc-800'}`}>{option.label}</button>)}
+  </div>;
+}
+
+export function FoundationDialog({ config, onClose }: { config: GarageConfig; onClose: () => void }) {
+  const [options, setOptions] = useState<FoundationOptions>(() => {
+    try { return { ...DEFAULT_FOUNDATION, ...JSON.parse(localStorage.getItem(FOUNDATION_KEY) || '{}') }; } catch { return DEFAULT_FOUNDATION; }
+  });
+  const [copied, setCopied] = useState(false);
+  useEffect(() => { try { localStorage.setItem(FOUNDATION_KEY, JSON.stringify(options)); } catch { /* brak pamięci */ } }, [options]);
+  const result = useMemo(() => calculateFoundation(config, options), [config, options]);
+  const set = <K extends keyof FoundationOptions>(key: K, value: FoundationOptions[K]) => setOptions(current => ({ ...current, [key]: value }));
+  const copy = async () => {
+    const text = foundationShoppingList(result, options);
+    try { await navigator.clipboard.writeText(text); } catch {
+      const area = document.createElement('textarea'); area.value = text; document.body.appendChild(area); area.select(); document.execCommand('copy'); area.remove();
+    }
+    setCopied(true); window.setTimeout(() => setCopied(false), 2000);
+  };
+  const fmt = (value: number, digits = 1) => value.toLocaleString('pl-PL', { maximumFractionDigits: digits });
+
+  return <Dialog title="Kalkulator fundamentu" onClose={onClose} wide>
+    <div className="grid gap-5 md:grid-cols-[1fr_1.1fr]">
+      <div className="space-y-4">
+        <div>
+          <p className="mb-1.5 text-[11px] font-black uppercase tracking-wider text-zinc-500">Pod garażem</p>
+          <Segmented value={options.garage} onChange={value => set('garage', value)} options={[{ value: 'slab', label: 'Płyta betonowa' }, { value: 'strip', label: 'Ława obwodowa' }]} />
+        </div>
+        {(options.garage === 'slab' || options.carport === 'slab') && <div>
+          <p className="mb-1.5 text-[11px] font-black uppercase tracking-wider text-zinc-500">Grubość płyty</p>
+          <Segmented value={options.slabThickness} onChange={value => set('slabThickness', value)} options={[10, 12, 15, 20].map(v => ({ value: v, label: `${v} cm` }))} />
+        </div>}
+        {result.hasCarport && <div>
+          <p className="mb-1.5 text-[11px] font-black uppercase tracking-wider text-zinc-500">Pod wiatą</p>
+          <Segmented value={options.carport} onChange={value => set('carport', value)} options={[{ value: 'paving', label: 'Kostka' }, { value: 'footings', label: 'Stopy' }, { value: 'slab', label: 'Płyta' }]} />
+        </div>}
+        <label className="block">
+          <span className="mb-1.5 block text-[11px] font-black uppercase tracking-wider text-zinc-500">Cena betonu C20/25</span>
+          <span className="flex items-center gap-2 rounded-xl border border-zinc-300 bg-white px-3 py-2 focus-within:border-[var(--theme)]">
+            <input type="number" inputMode="numeric" min={200} max={1000} step={10} value={options.concretePrice}
+              onChange={event => set('concretePrice', Math.min(1000, Math.max(0, Number(event.target.value) || 0)))}
+              className="w-full bg-transparent text-sm font-bold text-zinc-900 outline-none" />
+            <span className="shrink-0 text-xs font-bold text-zinc-500">zł/m³</span>
+          </span>
+          <span className="mt-1 block text-[11px] text-zinc-500">Zwykle ok. 390–470 zł/m³ bez transportu – zależy od regionu.</span>
+        </label>
+      </div>
+
+      <div className="rounded-2xl bg-zinc-50 p-4">
+        <div className="mb-3 grid grid-cols-2 gap-2">
+          <div className="rounded-xl bg-white p-3 shadow-sm"><p className="text-[10px] font-black uppercase tracking-wider text-zinc-500">Beton razem</p><p className="text-2xl font-black text-zinc-900">{fmt(result.concrete)} m³</p><p className="text-[11px] text-zinc-500">z 5% zapasu · {result.trucks} {result.trucks === 1 ? 'gruszka' : 'gruszki'}</p></div>
+          <div className="rounded-xl bg-white p-3 shadow-sm"><p className="text-[10px] font-black uppercase tracking-wider text-zinc-500">Koszt betonu</p><p className="text-2xl font-black text-[var(--theme)]">≈ {formatPrice(result.cost)}</p><p className="text-[11px] text-zinc-500">bez transportu i robocizny</p></div>
+        </div>
+        <ul className="divide-y divide-zinc-200 text-[12.5px]">
+          {result.lines.map(line => <li key={line.label} className="flex justify-between gap-3 py-2"><span><b className="text-zinc-900">{line.label}</b><br /><span className="text-zinc-500">{line.detail}</span></span><span className="shrink-0 font-bold text-zinc-800">{fmt(line.concrete, 2)} m³</span></li>)}
+          {result.slabArea > 0 && <>
+            <li className="flex justify-between gap-3 py-2"><span className="text-zinc-700">Siatka Ø6 15×15 (arkusz 5×2,15 m)</span><b className="shrink-0">{result.meshSheets} szt.</b></li>
+            <li className="flex justify-between gap-3 py-2"><span className="text-zinc-700">Podsypka zagęszczona 15 cm</span><b className="shrink-0">≈ {fmt(result.gravelTons)} t</b></li>
+            <li className="flex justify-between gap-3 py-2"><span className="text-zinc-700">Folia PE pod płytę</span><b className="shrink-0">≈ {result.foilArea} m²</b></li>
+          </>}
+          {result.pavingArea > 0 && <li className="flex justify-between gap-3 py-2"><span className="text-zinc-700">Kostka pod wiatą</span><b className="shrink-0">≈ {fmt(result.pavingArea)} m²</b></li>}
+        </ul>
+        <button type="button" onClick={copy} className="mt-3 flex w-full items-center justify-center gap-2 rounded-xl bg-zinc-900 py-3 text-sm font-bold text-white">{copied ? <Check size={16} /> : <Copy size={16} />}{copied ? 'Skopiowano listę' : 'Kopiuj listę materiałów'}</button>
+      </div>
+    </div>
+    <p className="mt-4 flex gap-2 rounded-xl bg-amber-50 p-3 text-[12px] leading-relaxed text-amber-900"><Info size={16} className="mt-0.5 shrink-0" />
+      <span>Wyliczenie orientacyjne – nie wpływa na cenę garażu. Rodzaj, grubość i zbrojenie fundamentu dobierz z wykonawcą, zależnie od gruntu i obciążenia. {options.garage === 'slab' ? 'Płyta powinna być wypoziomowana, a garaż przykotwiony do podłoża.' : 'Przy ławie posadzkę wewnątrz wykonuje się osobno (np. kostka lub wylewka).'}</span>
+    </p>
   </Dialog>;
 }

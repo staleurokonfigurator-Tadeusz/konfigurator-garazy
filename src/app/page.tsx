@@ -8,8 +8,8 @@ import PergolaConfigPanel from '@/components/PergolaConfigPanel';
 import TrashConfigPanel from '@/components/TrashConfigPanel';
 import { v4 as uuidv4 } from 'uuid';
 import dynamic from 'next/dynamic';
-import { Car, Columns2, DoorOpen, Eye, FileDown, Share2, X } from 'lucide-react';
-import { CarFitBadge, CompareDialog, QuickStartCard, ShareDialog, type SavedVariant } from '@/components/GarageExtras';
+import { Car, Columns2, DoorOpen, Eye, FileDown, Layers3, Share2, X } from 'lucide-react';
+import { CarFitBadge, CompareDialog, FoundationDialog, QuickStartCard, ShareDialog, type SavedVariant } from '@/components/GarageExtras';
 import type { CarType } from '@/lib/garagePresets';
 import { decodeShareConfig } from '@/lib/projectShare';
 import { calculateGaragePrice } from '@/lib/garagePricing';
@@ -118,6 +118,7 @@ export default function Home() {
   const [variantA, setVariantA] = useState<SavedVariant | null>(null);
   const [currentVariant, setCurrentVariant] = useState<SavedVariant | null>(null);
   const [pdfBusy, setPdfBusy] = useState(false);
+  const [foundationOpen, setFoundationOpen] = useState(false);
 
   const initialProject = useRef<GarageConfig>(INITIAL_CONFIG);
   const [projectKey, setProjectKey] = useState('');
@@ -304,6 +305,7 @@ export default function Home() {
       { id: 'share', label: 'Udostępnij projekt', icon: <Share2 size={15} />, onClick: () => setShareOpen(true) },
       { id: 'compare', label: variantA ? 'Porównaj z wariantem A' : 'Porównaj warianty', icon: <Columns2 size={15} />, onClick: openCompare },
     ] : []),
+    { id: 'foundation', label: 'Kalkulator fundamentu', icon: <Layers3 size={15} />, onClick: () => setFoundationOpen(true) },
     { id: 'pdf', label: pdfBusy ? 'Przygotowuję PDF…' : 'Rysunek 2D (PDF)', icon: <FileDown size={15} />, onClick: downloadDrawing },
   ];
 
@@ -415,7 +417,7 @@ export default function Home() {
               <>
               {isOfferMode && activeOfferProduct === 'garage' && !isReadOnly && projectKey && <ProjectToolbar config={config} storageKey={projectKey} onLoad={next=>{setGarageConfig(next);setActiveDimId(null);setSelectedWall('front');}} onReset={resetProject} draftError={draftError} />}
 
-              <QuickStartCard config={config} isReadOnly={isReadOnly} setConfig={next => { setGarageConfig(next); setActiveGarage(0); setSelectedWall('front'); setActiveDimId(null); }} />
+              <QuickStartCard config={config} isReadOnly={isReadOnly} onFoundation={() => setFoundationOpen(true)} setConfig={next => { setGarageConfig(next); setActiveGarage(0); setSelectedWall('front'); setActiveDimId(null); }} />
 
               <ConfigPanel key={editSecond ? 'second' : 'first'}
                 assemblyControls={(appData?.features?.twoGarages !== false || config.assembly) && (config.hasCarport || config.assembly) && <AssemblyPanel config={config} setConfig={setGarageConfig} activeGarage={editSecond ? 1 : 0} onSelect={index => {setActiveGarage(index);setActiveDimId(null);setSelectedWall('front');}} enabled={appData?.features?.twoGarages !== false} isReadOnly={isReadOnly} />}
@@ -450,6 +452,7 @@ export default function Home() {
           )}
         </div>
       </main>
+      {foundationOpen && <FoundationDialog config={config} onClose={() => setFoundationOpen(false)} />}
       {shareOpen && <ShareDialog config={config} pageUrl={storeUrl || appData?.storeUrl || (typeof window !== 'undefined' ? window.location.href : '')} productType={activeProductType || 'garage'} onClose={() => setShareOpen(false)} />}
       {compareOpen && currentVariant && <CompareDialog variant={variantA} current={currentVariant} colors={appData?.colors || []}
         onClose={() => setCompareOpen(false)}
