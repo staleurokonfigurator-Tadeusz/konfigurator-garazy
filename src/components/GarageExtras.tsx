@@ -1,6 +1,7 @@
 "use client";
 
-import { useEffect, useMemo, useState, type ReactNode } from 'react';
+import { useEffect, useMemo, useState, type CSSProperties, type ReactNode } from 'react';
+import { createPortal } from 'react-dom';
 import { v4 as uuidv4 } from 'uuid';
 import { Check, Copy, Info, LayoutTemplate, Link2, RotateCcw, Share2, X } from 'lucide-react';
 import type { GarageConfig } from '@/types';
@@ -19,7 +20,10 @@ function Dialog({ title, onClose, children, wide = false }: { title: string; onC
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
   }, [onClose]);
-  return <div className="fixed inset-0 z-[10000] flex items-end justify-center bg-zinc-950/60 p-0 backdrop-blur-sm md:items-center md:p-6" onClick={onClose}>
+  if (typeof document === 'undefined') return null;
+  // Okno renderowane w <body> – kolor motywu przenosimy z kontenera konfiguratora.
+  const theme = getComputedStyle(document.querySelector('.garage-configurator') || document.documentElement).getPropertyValue('--theme').trim() || '#e30613';
+  return createPortal(<div style={{ '--theme': theme } as CSSProperties} className="fixed inset-0 z-[10000] flex items-end justify-center bg-zinc-950/60 p-0 backdrop-blur-sm md:items-center md:p-6" onClick={onClose}>
     <div role="dialog" aria-modal="true" aria-label={title} onClick={event => event.stopPropagation()}
       className={`max-h-[92dvh] w-full overflow-y-auto rounded-t-3xl bg-white p-5 shadow-2xl md:rounded-3xl md:p-7 ${wide ? 'md:max-w-3xl' : 'md:max-w-md'}`}>
       <div className="mb-4 flex items-start justify-between gap-4">
@@ -28,7 +32,7 @@ function Dialog({ title, onClose, children, wide = false }: { title: string; onC
       </div>
       {children}
     </div>
-  </div>;
+  </div>, document.body);
 }
 
 const formatPrice = (value: number) => new Intl.NumberFormat('pl-PL', { maximumFractionDigits: 0 }).format(value) + ' zł';
@@ -42,6 +46,10 @@ const fitDot: Record<FitLevel, string> = { ok: 'bg-emerald-500', tight: 'bg-ambe
 export function QuickStartCard({ config, setConfig, isReadOnly }: { config: GarageConfig; setConfig: (next: GarageConfig) => void; isReadOnly: boolean }) {
   const facts = useMemo(() => getGarageFacts(config), [config]);
   const [open, setOpen] = useState(true);
+  const [pending, setPending] = useState<(typeof GARAGE_PRESETS)[number] | null>(null);
+  const confirmPreset = pending && <PresetConfirm label={pending.label} hint={pending.hint}
+    onCancel={() => setPending(null)}
+    onConfirm={() => { setConfig(pending.apply(config, uuidv4)); setPending(null); }} />;
   return <section className="mb-4 overflow-hidden rounded-2xl border border-zinc-100 bg-zinc-50 shadow-sm">
     <button type="button" onClick={() => setOpen(value => !value)} className="flex w-full items-center justify-between gap-3 p-4 text-left md:p-5">
       <span className="flex items-center gap-2 text-base font-black text-zinc-900"><LayoutTemplate size={20} className="text-[var(--theme)]" />Szybki start</span>
@@ -52,10 +60,7 @@ export function QuickStartCard({ config, setConfig, isReadOnly }: { config: Gara
         <p className="mb-2 text-[11px] font-black uppercase tracking-[0.14em] text-zinc-500">Gotowe układy</p>
         <div className="grid grid-cols-2 gap-2">
           {GARAGE_PRESETS.map(preset => <button key={preset.id} type="button"
-            onClick={() => {
-              if (!window.confirm(`Zastosować układ „${preset.label}”? Wymiary i otwory zostaną zastąpione, kolory zostają.`)) return;
-              setConfig(preset.apply(config, uuidv4));
-            }}
+            onClick={() => setPending(preset)}
             className="rounded-xl border border-zinc-200 bg-zinc-50 px-3 py-2.5 text-left transition-colors hover:border-[var(--theme)] hover:bg-white">
             <span className="block text-sm font-black text-zinc-900">{preset.label}</span>
             <span className="block text-[11px] font-semibold text-zinc-500">{preset.hint}</span>
@@ -73,7 +78,22 @@ export function QuickStartCard({ config, setConfig, isReadOnly }: { config: Gara
           : 'Wolnostojący, parterowy garaż do 35 m² powierzchni zabudowy zwykle wymaga tylko zgłoszenia.'} Warunki (m.in. liczba obiektów na działce, odległości od granicy) potwierdź w starostwie lub urzędzie miasta.</span>
       </p>
     </div>}
+    {confirmPreset}
   </section>;
+}
+
+function PresetConfirm({ label, hint, onCancel, onConfirm }: { label: string; hint: string; onCancel: () => void; onConfirm: () => void }) {
+  return <Dialog title={`Układ „${label}”`} onClose={onCancel}>
+    <div className="mb-5 flex items-center gap-3 rounded-2xl bg-zinc-50 p-4">
+      <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-[var(--theme)] text-white"><LayoutTemplate size={22} /></span>
+      <div><p className="text-sm font-black text-zinc-900">{label}</p><p className="text-xs font-semibold text-zinc-500">{hint}</p></div>
+    </div>
+    <p className="mb-5 text-sm leading-relaxed text-zinc-600">Wymiary, bramy, drzwi i okna zostaną ustawione według tego układu. Wybrane kolory i materiał pozostaną bez zmian.</p>
+    <div className="flex flex-col-reverse gap-2 sm:flex-row">
+      <button type="button" onClick={onCancel} className="flex-1 rounded-xl border border-zinc-300 py-3 text-sm font-bold text-zinc-800 hover:bg-zinc-50">Anuluj</button>
+      <button type="button" autoFocus onClick={onConfirm} className="flex-1 rounded-xl bg-[var(--theme)] py-3 text-sm font-bold text-white shadow-sm hover:brightness-110">Zastosuj układ</button>
+    </div>
+  </Dialog>;
 }
 
 /* ------------------------------------------------------------------ */
