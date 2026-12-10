@@ -16,6 +16,7 @@ import { getGarageCameraView } from '@/lib/garageCamera';
 import { AutoRotate, PlanBackdrop, PlanCameraRig, SkyBackdrop, ViewerShell, type ViewerTool, useGrassVariation, useViewerState, type SceneBounds } from './ViewerKit';
 import GarageDimensions from './GarageDimensions';
 import GarageCars from './CarModel';
+import VisualizationCapture, { type VisualizationCaptureFn } from './VisualizationCapture';
 import type { CarType } from '@/lib/garagePresets';
 import type { ReactNode } from 'react';
 
@@ -34,6 +35,10 @@ interface CanvasAreaProps {
   gatesOpen?: boolean;
   tools?: ViewerTool[];
   badge?: ReactNode;
+  /** Trwa przygotowanie wizualizacji – scena bez auta, wymiarów i otwartych bram. */
+  capturing?: boolean;
+  /** Rejestruje funkcję robiącą realistyczne ujęcia do dokumentu PDF. */
+  onVisualizationReady?: (capture: VisualizationCaptureFn | null) => void;
 }
 
 function CameraRig({ selectedWall, config, activeGarage, activeDimId, overview }: { selectedWall: WallFace; config: GarageConfig; activeGarage: 0 | 1; activeDimId?: string | null; overview: boolean }) {
@@ -254,16 +259,17 @@ function ARExporter({ isGenerating, onExport }: { isGenerating: boolean; onExpor
   return null;
 }
 
-export default function CanvasArea({ config, activeGarage = 0, cameraOverview = false, selectedWall, activeDimId, colors = [], isGeneratingAR = false, onExportAR, carType = null, gatesOpen = false, tools = [], badge }: CanvasAreaProps) {
+export default function CanvasArea({ config, activeGarage = 0, cameraOverview = false, selectedWall, activeDimId, colors = [], isGeneratingAR = false, onExportAR, carType = null, gatesOpen = false, tools = [], badge, capturing = false, onVisualizationReady }: CanvasAreaProps) {
   const renderProfile = useMemo(() => getThreePerformanceProfile(), []);
   const [viewer, setViewer] = useViewerState();
   // Zdjęcia do oferty PDF są zawsze robione w 3D, bez nakładek.
-  const mode = cameraOverview ? '3d' : viewer.mode;
-  const showDimensions = !cameraOverview && viewer.showDimensions;
+  const clean = cameraOverview || capturing;
+  const mode = clean ? '3d' : viewer.mode;
+  const showDimensions = !clean && viewer.showDimensions;
   const plan = mode === '2d';
   // Zdjęcia do oferty PDF zawsze z zamkniętymi bramami i bez auta.
-  const showCar = !cameraOverview && Boolean(carType);
-  const openGates = !cameraOverview && (gatesOpen || showCar);
+  const showCar = !clean && Boolean(carType);
+  const openGates = !clean && (gatesOpen || showCar);
   const layout = getAssemblyLayout(config);
   const sharedRoof = getSharedRoofProfile(config);
   const sharedRoofConfig = {...layout.first,width:layout.width,length:layout.length,height:layout.height,hasCarport:false,elements:[],frontCanopy:layout.frontProjection};
@@ -286,7 +292,7 @@ export default function CanvasArea({ config, activeGarage = 0, cameraOverview = 
   }), [config.width, config.length, config.height, config.roofType, config.hasCarport, config.carportWidth, config.carportSide, config.carportLeft, config.carportRight, config.elements, config.assembly, config.frontCanopy, config.frontCanopyWalls]);
 
   return (
-    <ViewerShell state={viewer} setState={setViewer} hideToolbar={cameraOverview || isGeneratingAR} fileName="garaz-staleuro" tools={tools} badge={cameraOverview ? undefined : badge}>
+    <ViewerShell state={viewer} setState={setViewer} hideToolbar={cameraOverview || isGeneratingAR} fileName="garaz-staleuro" tools={tools} badge={clean ? undefined : badge}>
     <Canvas
       frameloop="demand"
       dpr={renderProfile.dpr}
@@ -318,7 +324,7 @@ export default function CanvasArea({ config, activeGarage = 0, cameraOverview = 
           </>}
         </group>
         {showCar && carType && <GarageCars config={config} type={carType} />}
-        {activeDimId && !plan && <group position={activeGarage && layout.second ? [layout.secondX/100,0,layout.secondZ/100] : [layout.firstX/100,0,layout.firstZ/100]}><DimensionsOverlay config={edited} activeId={activeDimId} /></group>}
+        {activeDimId && !plan && !capturing && <group position={activeGarage && layout.second ? [layout.secondX/100,0,layout.secondZ/100] : [layout.firstX/100,0,layout.firstZ/100]}><DimensionsOverlay config={edited} activeId={activeDimId} /></group>}
         {showDimensions && <GarageDimensions config={config} mode={mode} planView={viewer.planView} />}
         {plan ? <PlanBackdrop /> : <><SkyBackdrop fogNear={Math.max(30, shadowExtent * 3)} fogFar={Math.max(95, shadowExtent * 9)} /><SceneGround config={config} /><GaragePlinth config={config} /></>}
       </Suspense>
@@ -330,6 +336,7 @@ export default function CanvasArea({ config, activeGarage = 0, cameraOverview = 
         : <CameraRig selectedWall={selectedWall} config={config} activeGarage={activeGarage} activeDimId={activeDimId} overview={cameraOverview} />}
       <AutoRotate enabled={!plan && viewer.autoRotate && !cameraOverview} />
 
+      {onVisualizationReady && !plan && <VisualizationCapture config={config} register={onVisualizationReady} />}
       {isGeneratingAR && onExportAR && <ARExporter isGenerating={isGeneratingAR} onExport={onExportAR} />}
     </Canvas>
     </ViewerShell>

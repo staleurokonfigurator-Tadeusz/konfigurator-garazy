@@ -251,6 +251,8 @@ export interface ViewerTool {
   primary?: boolean;
   /** Ukryj w widoku 2D (np. auto, bramy). */
   only3d?: boolean;
+  /** Wyróżniony przycisk w kolorze marki. */
+  accent?: boolean;
 }
 
 export function ViewerShell({ state, setState, children, hideToolbar = false, fileName = 'projekt-staleuro', tools = [], badge }: {
@@ -290,7 +292,7 @@ export function ViewerShell({ state, setState, children, hideToolbar = false, fi
             <button type="button" aria-pressed={!plan} onClick={() => setState(s => ({ ...s, mode: '3d' }))} className={`flex h-8 items-center gap-1 px-2 text-[10px] font-black md:h-10 md:px-3 md:text-[11px] ${!plan ? 'bg-zinc-900 text-white' : 'text-zinc-700'}`}><Box size={14} />3D</button>
             <button type="button" aria-pressed={plan} onClick={() => setState(s => ({ ...s, mode: '2d', autoRotate: false, showDimensions: true }))} className={`flex h-8 items-center gap-1 px-2 text-[10px] font-black md:h-10 md:px-3 md:text-[11px] ${plan ? 'bg-zinc-900 text-white' : 'text-zinc-700'}`}><Square size={14} />2D</button>
           </div>
-          {primaryTools.map(tool => <button key={tool.id} type="button" aria-pressed={tool.active} onClick={tool.onClick} className={`${btn} ${tool.active ? active : idle} hidden md:flex`}>
+          {primaryTools.map(tool => <button key={tool.id} type="button" aria-pressed={tool.active} onClick={tool.onClick} className={`${btn} ${tool.accent ? 'border-transparent bg-[var(--theme)] text-white hover:brightness-110' : tool.active ? active : idle} hidden md:flex`}>
             {tool.icon}<span>{tool.label}</span>
           </button>)}
           <button type="button" aria-pressed={state.showDimensions} onClick={() => setState(s => ({ ...s, showDimensions: !s.showDimensions }))} className={`${btn} ${state.showDimensions ? active : idle}`}>
