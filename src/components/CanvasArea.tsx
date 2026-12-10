@@ -13,8 +13,11 @@ import * as THREE from 'three';
 import { getThreePerformanceProfile } from '@/lib/threePerformance';
 import { getGarageCameraDistance } from '@/lib/garageMaterial';
 import { getGarageCameraView } from '@/lib/garageCamera';
-import { AutoRotate, PlanBackdrop, PlanCameraRig, SkyBackdrop, ViewerShell, useGrassVariation, useViewerState, type SceneBounds } from './ViewerKit';
+import { AutoRotate, PlanBackdrop, PlanCameraRig, SkyBackdrop, ViewerShell, type ViewerTool, useGrassVariation, useViewerState, type SceneBounds } from './ViewerKit';
 import GarageDimensions from './GarageDimensions';
+import GarageCars from './CarModel';
+import type { CarType } from '@/lib/garagePresets';
+import type { ReactNode } from 'react';
 
 interface CanvasAreaProps {
   config: GarageConfig;
@@ -25,6 +28,12 @@ interface CanvasAreaProps {
   colors?: any[];
   isGeneratingAR?: boolean;
   onExportAR?: (url: string) => void;
+  /** Podgląd auta w garażu (null – wyłączony). */
+  carType?: CarType | null;
+  /** Otwórz wszystkie bramy. */
+  gatesOpen?: boolean;
+  tools?: ViewerTool[];
+  badge?: ReactNode;
 }
 
 function CameraRig({ selectedWall, config, activeGarage, activeDimId, overview }: { selectedWall: WallFace; config: GarageConfig; activeGarage: 0 | 1; activeDimId?: string | null; overview: boolean }) {
@@ -245,13 +254,16 @@ function ARExporter({ isGenerating, onExport }: { isGenerating: boolean; onExpor
   return null;
 }
 
-export default function CanvasArea({ config, activeGarage = 0, cameraOverview = false, selectedWall, activeDimId, colors = [], isGeneratingAR = false, onExportAR }: CanvasAreaProps) {
+export default function CanvasArea({ config, activeGarage = 0, cameraOverview = false, selectedWall, activeDimId, colors = [], isGeneratingAR = false, onExportAR, carType = null, gatesOpen = false, tools = [], badge }: CanvasAreaProps) {
   const renderProfile = useMemo(() => getThreePerformanceProfile(), []);
   const [viewer, setViewer] = useViewerState();
   // Zdjęcia do oferty PDF są zawsze robione w 3D, bez nakładek.
   const mode = cameraOverview ? '3d' : viewer.mode;
   const showDimensions = !cameraOverview && viewer.showDimensions;
   const plan = mode === '2d';
+  // Zdjęcia do oferty PDF zawsze z zamkniętymi bramami i bez auta.
+  const showCar = !cameraOverview && Boolean(carType);
+  const openGates = !cameraOverview && (gatesOpen || showCar);
   const layout = getAssemblyLayout(config);
   const sharedRoof = getSharedRoofProfile(config);
   const sharedRoofConfig = {...layout.first,width:layout.width,length:layout.length,height:layout.height,hasCarport:false,elements:[],frontCanopy:layout.frontProjection};
@@ -274,7 +286,7 @@ export default function CanvasArea({ config, activeGarage = 0, cameraOverview = 
   }), [config.width, config.length, config.height, config.roofType, config.hasCarport, config.carportWidth, config.carportSide, config.carportLeft, config.carportRight, config.elements, config.assembly, config.frontCanopy, config.frontCanopyWalls]);
 
   return (
-    <ViewerShell state={viewer} setState={setViewer} hideToolbar={cameraOverview || isGeneratingAR} fileName="garaz-staleuro">
+    <ViewerShell state={viewer} setState={setViewer} hideToolbar={cameraOverview || isGeneratingAR} fileName="garaz-staleuro" tools={tools} badge={cameraOverview ? undefined : badge}>
     <Canvas
       frameloop="demand"
       dpr={renderProfile.dpr}
@@ -298,13 +310,14 @@ export default function CanvasArea({ config, activeGarage = 0, cameraOverview = 
       <Suspense fallback={null}>
         <LightweightEnvironment intensity={plan ? 0.9 : 0.65} />
         <group name="garageModelGroup">
-          <group position={[layout.firstX/100,0,layout.firstZ/100]}><GarageModel config={layout.first} colors={colors} hideRoof={Boolean(sharedRoof)} sharedRoof={sharedRoof || undefined} worldX={layout.firstX} /></group>
+          <group position={[layout.firstX/100,0,layout.firstZ/100]}><GarageModel config={layout.first} colors={colors} hideRoof={Boolean(sharedRoof)} sharedRoof={sharedRoof || undefined} worldX={layout.firstX} gatesOpen={openGates} /></group>
           {layout.second && <>
-            <group position={[layout.secondX/100,0,layout.secondZ/100]}><GarageModel config={layout.second} colors={colors} hideRoof={Boolean(sharedRoof)} sharedRoof={sharedRoof || undefined} worldX={layout.secondX} /></group>
+            <group position={[layout.secondX/100,0,layout.secondZ/100]}><GarageModel config={layout.second} colors={colors} hideRoof={Boolean(sharedRoof)} sharedRoof={sharedRoof || undefined} worldX={layout.secondX} gatesOpen={openGates} /></group>
             <MiddleCarport config={config} colors={colors} />
             {sharedRoof && <group position={[layout.centerX/100,0,0]} name="sharedAssemblyRoof"><GarageModel config={sharedRoofConfig} colors={colors} roofOnly /></group>}
           </>}
         </group>
+        {showCar && carType && <GarageCars config={config} type={carType} />}
         {activeDimId && !plan && <group position={activeGarage && layout.second ? [layout.secondX/100,0,layout.secondZ/100] : [layout.firstX/100,0,layout.firstZ/100]}><DimensionsOverlay config={edited} activeId={activeDimId} /></group>}
         {showDimensions && <GarageDimensions config={config} mode={mode} planView={viewer.planView} />}
         {plan ? <PlanBackdrop /> : <><SkyBackdrop fogNear={Math.max(30, shadowExtent * 3)} fogFar={Math.max(95, shadowExtent * 9)} /><SceneGround config={config} /><GaragePlinth config={config} /></>}

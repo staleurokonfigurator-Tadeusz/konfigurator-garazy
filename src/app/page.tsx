@@ -8,7 +8,12 @@ import PergolaConfigPanel from '@/components/PergolaConfigPanel';
 import TrashConfigPanel from '@/components/TrashConfigPanel';
 import { v4 as uuidv4 } from 'uuid';
 import dynamic from 'next/dynamic';
-import { Eye, X } from 'lucide-react';
+import { Car, Columns2, DoorOpen, Eye, FileDown, Share2, X } from 'lucide-react';
+import { CarFitBadge, CompareDialog, QuickStartCard, ShareDialog, type SavedVariant } from '@/components/GarageExtras';
+import type { CarType } from '@/lib/garagePresets';
+import { decodeShareConfig } from '@/lib/projectShare';
+import { calculateGaragePrice } from '@/lib/garagePricing';
+import type { ViewerTool } from '@/components/ViewerKit';
 import Script from 'next/script';
 import AssemblyPanel from '@/components/AssemblyPanel';
 import { standaloneUnit, hasSharedAssemblyRoof, getAssemblyLayout } from '@/lib/garageAssembly';
@@ -105,6 +110,15 @@ export default function Home() {
   const [arBlobUrl, setArBlobUrl] = useState<string | null>(null);
   const offerExportRef = useRef<{ resolve: (blob: Blob) => void; reject: (error: Error) => void } | null>(null);
 
+  // Narzędzia podglądu: auto w garażu, bramy, udostępnianie, porównanie, rysunek PDF.
+  const [carType, setCarType] = useState<CarType | null>(null);
+  const [gatesOpen, setGatesOpen] = useState(false);
+  const [shareOpen, setShareOpen] = useState(false);
+  const [compareOpen, setCompareOpen] = useState(false);
+  const [variantA, setVariantA] = useState<SavedVariant | null>(null);
+  const [currentVariant, setCurrentVariant] = useState<SavedVariant | null>(null);
+  const [pdfBusy, setPdfBusy] = useState(false);
+
   const initialProject = useRef<GarageConfig>(INITIAL_CONFIG);
   const [projectKey, setProjectKey] = useState('');
   const [draftError, setDraftError] = useState(false);
@@ -137,6 +151,15 @@ export default function Home() {
       width: payload.baseConfig.w, length: payload.baseConfig.l, height: payload.baseConfig.h,
     }, findRal9006Id(payload.colors));
     initialProject.current = initial;
+    // Projekt udostępniony linkiem: wtyczka przekazuje ?projekt= jako share_config.
+    const sharedCode = params.get('share_config');
+    if (sharedCode && !savedConfigBase64) {
+      setConfig(initial);
+      decodeShareConfig(sharedCode).then(shared => {
+        if (shared) setConfig(cleanUnavailableOptions({ ...initial, ...shared }, payload.addons || []));
+      });
+      return;
+    }
     if (savedConfigBase64) {
       try {
         setConfig(JSON.parse(decodeURIComponent(escape(window.atob(decodeURIComponent(savedConfigBase64))))));
@@ -255,6 +278,35 @@ export default function Home() {
     }, 45_000);
   }), []);
 
+  const snapshotCanvas = () => {
+    try { return (document.querySelector('main canvas') as HTMLCanvasElement | null)?.toDataURL('image/jpeg', 0.72) || ''; }
+    catch { return ''; }
+  };
+  const snapshotVariant = (): SavedVariant => ({ config, image: snapshotCanvas(), price: calculateGaragePrice(config, appData || {}), savedAt: Date.now() });
+  const openCompare = () => { setCurrentVariant(snapshotVariant()); setCompareOpen(true); };
+  const downloadDrawing = async () => {
+    if (pdfBusy) return;
+    setPdfBusy(true);
+    try {
+      const { generateDrawingPdf } = await import('@/lib/offerPdf');
+      await generateDrawingPdf(config, { brand: /gard-?house/i.test(storeUrl || appData?.storeUrl || '') ? 'gardhouse' : 'staleuro' });
+    } catch (error) {
+      console.error(error);
+      alert('Nie udało się przygotować rysunku PDF. Spróbuj ponownie.');
+    } finally { setPdfBusy(false); }
+  };
+  const garageTools: ViewerTool[] = [
+    { id: 'car', label: carType ? `Auto: ${carType === 'sedan' ? 'osobowe' : 'SUV'}` : 'Pokaż auto', icon: <Car size={15} />, active: Boolean(carType), primary: true, only3d: true,
+      onClick: () => setCarType(type => type === null ? 'sedan' : type === 'sedan' ? 'suv' : null) },
+    { id: 'gates', label: gatesOpen ? 'Zamknij bramy' : 'Otwórz bramy', icon: <DoorOpen size={15} />, active: gatesOpen, primary: true, only3d: true,
+      onClick: () => setGatesOpen(open => !open) },
+    ...(!isReadOnly ? [
+      { id: 'share', label: 'Udostępnij projekt', icon: <Share2 size={15} />, onClick: () => setShareOpen(true) },
+      { id: 'compare', label: variantA ? 'Porównaj z wariantem A' : 'Porównaj warianty', icon: <Columns2 size={15} />, onClick: openCompare },
+    ] : []),
+    { id: 'pdf', label: pdfBusy ? 'Przygotowuję PDF…' : 'Rysunek 2D (PDF)', icon: <FileDown size={15} />, onClick: downloadDrawing },
+  ];
+
   if (!appData) return <div className="flex h-screen items-center justify-center bg-zinc-900"><div className="animate-spin w-10 h-10 border-4 border-orange-500 border-t-transparent rounded-full"></div></div>;
 
   const activeProductType = isOfferMode ? activeOfferProduct : appData?.activeType;
@@ -302,6 +354,10 @@ export default function Home() {
               activeDimId={activeDimId}
               isGeneratingAR={isGeneratingAR}
               onExportAR={handleExportAR}
+              carType={carType}
+              gatesOpen={gatesOpen}
+              tools={garageTools}
+              badge={carType ? <CarFitBadge config={config} carType={carType} /> : undefined}
             />
           )}
           {isReadOnly && (
@@ -359,6 +415,8 @@ export default function Home() {
               <>
               {isOfferMode && activeOfferProduct === 'garage' && !isReadOnly && projectKey && <ProjectToolbar config={config} storageKey={projectKey} onLoad={next=>{setGarageConfig(next);setActiveDimId(null);setSelectedWall('front');}} onReset={resetProject} draftError={draftError} />}
 
+              <QuickStartCard config={config} isReadOnly={isReadOnly} setConfig={next => { setGarageConfig(next); setActiveGarage(0); setSelectedWall('front'); setActiveDimId(null); }} />
+
               <ConfigPanel key={editSecond ? 'second' : 'first'}
                 assemblyControls={(appData?.features?.twoGarages !== false || config.assembly) && (config.hasCarport || config.assembly) && <AssemblyPanel config={config} setConfig={setGarageConfig} activeGarage={editSecond ? 1 : 0} onSelect={index => {setActiveGarage(index);setActiveDimId(null);setSelectedWall('front');}} enabled={appData?.features?.twoGarages !== false} isReadOnly={isReadOnly} />}
                 onDisableCarports={() => {setGarageConfig({...standaloneUnit(config),hasCarport:false});setActiveGarage(0);setActiveDimId(null);}}
@@ -392,6 +450,11 @@ export default function Home() {
           )}
         </div>
       </main>
+      {shareOpen && <ShareDialog config={config} pageUrl={storeUrl || appData?.storeUrl || (typeof window !== 'undefined' ? window.location.href : '')} productType={activeProductType || 'garage'} onClose={() => setShareOpen(false)} />}
+      {compareOpen && currentVariant && <CompareDialog variant={variantA} current={currentVariant} colors={appData?.colors || []}
+        onClose={() => setCompareOpen(false)}
+        onSave={() => { setVariantA(snapshotVariant()); setCompareOpen(false); }}
+        onRestore={() => { if (variantA) setGarageConfig(variantA.config); setCompareOpen(false); }} />}
     </>
   );
 }

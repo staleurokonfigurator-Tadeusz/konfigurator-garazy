@@ -10,7 +10,7 @@ import { useFrame, useThree } from '@react-three/fiber';
 import { CameraControls, Html, Line, OrthographicCamera, useTexture } from '@react-three/drei';
 import CameraControlsImpl from 'camera-controls';
 import * as THREE from 'three';
-import { Box, Camera, Maximize2, Minimize2, Ruler, RotateCw, Square } from 'lucide-react';
+import { Box, Camera, Maximize2, Minimize2, MoreHorizontal, Ruler, RotateCw, Square } from 'lucide-react';
 
 export type ViewMode = '3d' | '2d';
 export type PlanView = 'front' | 'back' | 'left' | 'right' | 'top';
@@ -241,10 +241,24 @@ const active = 'bg-zinc-900 text-white border border-zinc-900';
  * Nakładka z przyciskami: 3D/2D, rodzaj rzutu, wymiary, obrót, zdjęcie, pełny ekran.
  * `children` to <Canvas>. Rozszerzenie na pełny ekran działa także w iframe.
  */
-export function ViewerShell({ state, setState, children, hideToolbar = false, fileName = 'projekt-staleuro' }: {
+export interface ViewerTool {
+  id: string;
+  label: string;
+  icon: ReactNode;
+  onClick: () => void;
+  active?: boolean;
+  /** Na komputerze pokazywane jako osobny przycisk, na telefonie w menu. */
+  primary?: boolean;
+  /** Ukryj w widoku 2D (np. auto, bramy). */
+  only3d?: boolean;
+}
+
+export function ViewerShell({ state, setState, children, hideToolbar = false, fileName = 'projekt-staleuro', tools = [], badge }: {
   state: ViewerState; setState: React.Dispatch<React.SetStateAction<ViewerState>>; children: ReactNode; hideToolbar?: boolean; fileName?: string;
+  tools?: ViewerTool[]; badge?: ReactNode;
 }) {
   const [expanded, setExpanded] = useState(false);
+  const [menuOpen, setMenuOpen] = useState(false);
   const wrapper = useRef<HTMLDivElement>(null);
   useEffect(() => {
     if (!expanded) return;
@@ -265,6 +279,8 @@ export function ViewerShell({ state, setState, children, hideToolbar = false, fi
   };
 
   const plan = state.mode === '2d';
+  const visibleTools = tools.filter(tool => !(plan && tool.only3d));
+  const primaryTools = visibleTools.filter(tool => tool.primary);
   return <div ref={wrapper} className={expanded ? 'fixed inset-0 z-[9999] bg-zinc-900' : 'relative h-full w-full'}>
     {children}
     {!hideToolbar && <>
@@ -274,16 +290,29 @@ export function ViewerShell({ state, setState, children, hideToolbar = false, fi
             <button type="button" aria-pressed={!plan} onClick={() => setState(s => ({ ...s, mode: '3d' }))} className={`flex h-8 items-center gap-1 px-2 text-[10px] font-black md:h-10 md:px-3 md:text-[11px] ${!plan ? 'bg-zinc-900 text-white' : 'text-zinc-700'}`}><Box size={14} />3D</button>
             <button type="button" aria-pressed={plan} onClick={() => setState(s => ({ ...s, mode: '2d', autoRotate: false, showDimensions: true }))} className={`flex h-8 items-center gap-1 px-2 text-[10px] font-black md:h-10 md:px-3 md:text-[11px] ${plan ? 'bg-zinc-900 text-white' : 'text-zinc-700'}`}><Square size={14} />2D</button>
           </div>
+          {primaryTools.map(tool => <button key={tool.id} type="button" aria-pressed={tool.active} onClick={tool.onClick} className={`${btn} ${tool.active ? active : idle} hidden md:flex`}>
+            {tool.icon}<span>{tool.label}</span>
+          </button>)}
           <button type="button" aria-pressed={state.showDimensions} onClick={() => setState(s => ({ ...s, showDimensions: !s.showDimensions }))} className={`${btn} ${state.showDimensions ? active : idle}`}>
             <Ruler size={14} /><span className="hidden sm:inline">{state.showDimensions ? 'Ukryj wymiary' : 'Pokaż wymiary'}</span><span className="sm:hidden">Wymiary</span>
           </button>
         </div>
-        <div className="flex gap-1 md:gap-1.5">
+        <div className="relative flex gap-1 md:gap-1.5">
+          {visibleTools.length > 0 && <button type="button" title="Więcej narzędzi" aria-label="Więcej narzędzi" aria-expanded={menuOpen} onClick={() => setMenuOpen(open => !open)} className={`${btn} ${menuOpen ? active : idle}`}><MoreHorizontal size={16} /><span className="hidden lg:inline">Więcej</span></button>}
+          {menuOpen && <button type="button" aria-label="Zamknij menu" onClick={() => setMenuOpen(false)} className="pointer-events-auto fixed inset-0 z-[9998] cursor-default bg-zinc-950/40 md:bg-transparent" />}
+          {menuOpen && <div className="pointer-events-auto fixed inset-x-0 bottom-0 z-[9999] max-h-[80dvh] overflow-y-auto rounded-t-3xl border border-zinc-200 bg-white p-3 pb-[max(1.25rem,env(safe-area-inset-bottom))] shadow-2xl md:absolute md:inset-x-auto md:bottom-full md:right-0 md:mb-2 md:w-60 md:rounded-2xl md:p-1.5">
+            <div className="mx-auto mb-2 h-1 w-10 rounded-full bg-zinc-300 md:hidden" />
+            {visibleTools.map(tool => <button key={tool.id} type="button" onClick={() => { setMenuOpen(false); tool.onClick(); }}
+              className={`flex w-full items-center gap-3 rounded-xl px-3 py-3 text-left text-[15px] font-bold md:py-2.5 md:text-[13px] ${tool.primary ? 'md:hidden' : ''} ${tool.active ? 'bg-zinc-900 text-white' : 'text-zinc-800 hover:bg-zinc-100'}`}>
+              <span className="flex h-5 w-5 items-center justify-center">{tool.icon}</span>{tool.label}
+            </button>)}
+          </div>}
           {!plan && <button type="button" title="Obracaj model" aria-label="Obracaj model" aria-pressed={state.autoRotate} onClick={() => setState(s => ({ ...s, autoRotate: !s.autoRotate }))} className={`${btn} ${state.autoRotate ? active : idle}`}><RotateCw size={15} /></button>}
           <button type="button" title="Zapisz zdjęcie" aria-label="Zapisz zdjęcie projektu" onClick={takePhoto} className={`${btn} ${idle}`}><Camera size={15} /></button>
           <button type="button" title={expanded ? 'Zamknij pełny ekran' : 'Pełny ekran'} aria-label={expanded ? 'Zamknij pełny ekran' : 'Pełny ekran'} onClick={() => setExpanded(v => !v)} className={`${btn} ${expanded ? active : idle}`}>{expanded ? <Minimize2 size={15} /> : <Maximize2 size={15} />}</button>
         </div>
       </div>
+      {badge && !plan && <div className="pointer-events-none absolute left-2 right-2 top-2 z-20 flex justify-end md:left-auto md:right-4 md:top-4">{badge}</div>}
       {plan && <div className="pointer-events-none absolute left-2 right-2 top-2 z-20 flex justify-center md:bottom-16 md:top-auto">
         <div className="pointer-events-auto flex max-w-full overflow-x-auto rounded-xl border border-zinc-200 bg-white/95 p-0.5 shadow-lg">
           {(Object.keys(PLAN_VIEW_LABELS) as PlanView[]).map(view => <button key={view} type="button" onClick={() => setState(s => ({ ...s, planView: view }))}
