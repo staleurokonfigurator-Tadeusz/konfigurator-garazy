@@ -4,6 +4,7 @@ import { useMemo, useState, useEffect } from 'react';
 import { GarageConfig } from '@/types';
 import * as THREE from 'three';
 import { ContactShadows, useTexture } from '@react-three/drei';
+import { isWoodColor, localWoodTexture, WOOD_NORMAL_TEXTURE } from '@/lib/woodTextures';
 import LightweightEnvironment from './LightweightEnvironment';
 
 interface PergolaModelProps {
@@ -18,7 +19,7 @@ function resolveColor(colorId: string | undefined, colors: any[] = []): { hex: s
   if (!found) return { hex: '#d4d4d4', isWood: false, textureUrl: '' };
   return {
     hex: found.hex || '#d4d4d4',
-    isWood: found.type === 'drewno',
+    isWood: isWoodColor(found),
     textureUrl: found.texture || '',
   };
 }
@@ -32,7 +33,7 @@ export default function PergolaModel({ config, colors = [] }: PergolaModelProps)
   const modulesCount = config.modulesCount || 1;
 
   const [trapezTex] = useTexture(['/textures/trapez.webp']);
-  const [woodNormal] = useTexture(['/textures/drewno-normal.webp']);
+  const [woodNormal] = useTexture([WOOD_NORMAL_TEXTURE]);
 
   // Kolor konstrukcji
   const [dynamicStructColor, setDynamicStructColor] = useState<THREE.Texture | null>(null);
@@ -45,22 +46,22 @@ export default function PergolaModel({ config, colors = [] }: PergolaModelProps)
 
     const loader = new THREE.TextureLoader();
 
-    if (structColorData && structColorData.type === 'drewno' && structColorData.texture) {
-      loader.load(structColorData.texture, (tex) => {
+    if (isWoodColor(structColorData)) {
+      loader.load(localWoodTexture(structColorData), (tex) => {
         tex.wrapS = tex.wrapT = THREE.RepeatWrapping;
         tex.colorSpace = THREE.SRGBColorSpace;
-        tex.repeat.set(2, 2);
+        tex.repeat.set(0.65, 0.65);
         setDynamicStructColor(tex);
       });
     } else {
       setDynamicStructColor(null);
     }
 
-    if (lamellaColorData && lamellaColorData.type === 'drewno' && lamellaColorData.texture) {
-      loader.load(lamellaColorData.texture, (tex) => {
+    if (isWoodColor(lamellaColorData)) {
+      loader.load(localWoodTexture(lamellaColorData), (tex) => {
         tex.wrapS = tex.wrapT = THREE.RepeatWrapping;
         tex.colorSpace = THREE.SRGBColorSpace;
-        tex.repeat.set(2, 2);
+        tex.repeat.set(0.65, 0.65);
         setDynamicLamellaColor(tex);
       });
     } else {

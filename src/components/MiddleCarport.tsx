@@ -2,6 +2,7 @@
 
 import { useEffect, useMemo } from 'react';
 import { useTexture } from '@react-three/drei';
+import { GOLDEN_OAK_TEXTURE, DARK_WALNUT_TEXTURE } from '@/lib/woodTextures';
 import * as THREE from 'three';
 import type { GarageConfig } from '@/types';
 import { getAssemblyLayout, getSharedRoofProfile, sharedRoofHeightAt } from '@/lib/garageAssembly';
@@ -19,7 +20,7 @@ export default function MiddleCarport({config,colors}: {config: GarageConfig;col
   const layout = getAssemblyLayout(config);
   const width = layout.gap / 100, depth = layout.middleLength / 100;
   const posts = materialColor(config.cornerFlashingColor,colors);
-  const [oak,walnut] = useTexture(['/textures/zloty-dab-light-v3.webp','/textures/ciemny-orzech-light-v3.webp']);
+  const [oak,walnut] = useTexture([GOLDEN_OAK_TEXTURE,DARK_WALNUT_TEXTURE]);
   const textures = useMemo(()=>[oak,walnut].map(source=>{
     const texture=source.clone(); texture.wrapS=texture.wrapT=THREE.RepeatWrapping;
     texture.colorSpace=THREE.SRGBColorSpace;texture.anisotropy=2; return texture;

@@ -15,29 +15,36 @@ function load(file) {
 const clipping = load('src/lib/profileClipping.ts');
 const model = fs.readFileSync(path.join(root,'src/components/GarageModel.tsx'),'utf8');
 const ast = ts.createSourceFile('GarageModel.tsx',model,ts.ScriptTarget.Latest,true,ts.ScriptKind.TSX);
-const names = ['getProfileReliefSpec','subtractRange','createProfileReliefGeometry'];
-const helpers = ast.statements.filter(n=>ts.isFunctionDeclaration(n)&&names.includes(n.name?.text)).map(n=>n.getText(ast)).join('\n');
-const {mergeGeometries} = require('three/examples/jsm/utils/BufferGeometryUtils.js');
-const build = new Function('THREE','mergeGeometries','clipProfilePolygon','applyWallUV',compile(helpers)+'; return createProfileReliefGeometry;')(THREE,mergeGeometries,clipping.clipProfilePolygon,clipping.applyWallUV);
-test('all six sheet profiles clip ribs to gable, align UV and exclude openings',()=>{
-  const outline=[[-1.5,-1.05],[1.5,-1.05],[1.5,1.05],[0,2.05],[-1.5,1.05]];
-  for (const orientation of ['pionowe','poziome']) for (const type of ['t7','t14','t17']) for (const direction of [-1,1]) {
-    const geometry=build(3,2.1,`${orientation}-${type}`,[{x:0,y:-0.55,width:1,height:1}],direction,outline,[0,1.05]);
-    const p=geometry.getAttribute('position'), uv=geometry.getAttribute('uv');
-    let gableVertices=0;
-    for(let i=0;i<p.count;i++) {
-      const x=p.getX(i), y=p.getY(i), z=p.getZ(i);
-      assert.ok([x,y,z,uv.getX(i),uv.getY(i)].every(Number.isFinite));
-      assert.ok(Math.abs(x)<=1.500001 && y>=-1.050001 && y<=2.05-Math.abs(x)/1.5+0.000001);
-      assert.ok(!(Math.abs(x)<0.499 && y>-1.049 && y< -0.051),'rib crosses opening');
-      assert.ok(z*direction>=-0.000001);
-      assert.ok(Math.abs(uv.getX(i)-x)<0.000001);
-      assert.ok(Math.abs(uv.getY(i)-(y+1.05))<0.000001);
-      if(y>1.06) gableVertices++;
+const sheet = load('src/lib/sheetProfileTextures.ts');
+test('all six sheet profiles give tileable unit normals, correct orientation and real-size repeats',()=>{
+  for (const orientation of ['pionowe','poziome']) for (const type of ['t7','t14','t17']) {
+    const profile=`${orientation}-${type}`;
+    const maps=sheet.createSheetProfileMaps(profile,1);
+    const {data,width,height}=maps.normal.image;
+    const horizontal=orientation==='poziome';
+    assert.equal(maps.horizontal,horizontal);
+    assert.deepEqual([width,height],horizontal?[4,512]:[512,4]);
+    let tilted=0;
+    for (let i=0;i<width*height;i++) {
+      const n=[0,1,2].map(c=>data[i*4+c]/255*2-1);
+      assert.ok(Math.abs(Math.hypot(...n)-1)<0.03, `${profile} normal length`);
+      assert.ok(n[2]>0.5, `${profile} faces outward`);
+      // Fale biegną tylko w poprzek profilu.
+      assert.ok(Math.abs(horizontal?n[0]:n[1])<0.01, `${profile} tilt axis`);
+      if (Math.abs(horizontal?n[1]:n[0])>0.05) tilted++;
     }
-    assert.ok(gableVertices>0);
-    geometry.dispose();
+    assert.ok(tilted>0, `${profile} has sloped sides`);
+    // Brzegi modułu łączą się bez uskoku (płaska dolina na obu końcach).
+    const edge=i=>data[i*4+(horizontal?1:0)];
+    assert.equal(edge(0),edge(horizontal?(height-1)*width:width-1));
+    const fitted=sheet.fitSheetProfileMaps(maps,2.5,2);
+    const along=horizontal?fitted.normal.repeat.y:fitted.normal.repeat.x;
+    assert.ok(Math.abs(along-(horizontal?2:2.5)/maps.pitch)<1e-9);
+    assert.equal(horizontal?fitted.normal.repeat.x:fitted.normal.repeat.y,1);
+    assert.equal(fitted.normal.source,maps.normal.source, 'clones share the uploaded image');
   }
+  assert.ok(sheet.getSheetProfileSpec('pionowe-t17').pitch>sheet.getSheetProfileSpec('pionowe-t14').pitch);
+  assert.ok(sheet.getSheetProfileSpec('pionowe-t14').pitch>sheet.getSheetProfileSpec('pionowe-t7').pitch);
 });
 
 test('roof T-7 runs down either slope axis, stays inside the roof and keeps normals upward',()=>{
@@ -146,8 +153,5 @@ test('recess front fascia stays below every roof and leaves the space underneath
   const low=Math.min(...points.map(p=>p.y));
   assert.ok(low>=1.9,'front opening was closed');assert.ok(Math.max(...points.map(p=>p.y))>low,'zero thickness header');
   for(const p of points){assert.ok(Number.isFinite(p.x)&&Number.isFinite(p.y));assert.ok(p.y<=heightAt(p.x,2.505)+0.000001,'fascia rises above roof');}
-  const outline=points.map(p=>[p.x,p.y-2.21/2]);outline.pop();
-  const geometry=build(3.01,2.21,'poziome-t7',[],1,outline,[0,2.21/2]),position=geometry.getAttribute('position');
-  for(let i=0;i<position.count;i++){const y=position.getY(i)+2.21/2;assert.ok(y>=low-0.000001 && y<=heightAt(position.getX(i),2.505)+0.000001,'rib outside fascia');}geometry.dispose();
  }
 });

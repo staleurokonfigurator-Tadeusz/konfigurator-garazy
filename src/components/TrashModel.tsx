@@ -14,9 +14,7 @@ interface TrashModelProps {
 
 interface ColorOption { id: string; label?: string; type?: string; hex?: string; texture?: string }
 
-const GOLDEN_OAK_TEXTURE = '/textures/zloty-dab-light-v3.webp';
-const DARK_WALNUT_TEXTURE = '/textures/ciemny-orzech-light-v3.webp';
-const WOOD_NORMAL_TEXTURE = '/textures/drewno-normal-light-v3.webp';
+import { GOLDEN_OAK_TEXTURE, DARK_WALNUT_TEXTURE, WOOD_NORMAL_TEXTURE } from '@/lib/woodTextures';
 const SHEET_TEXTURE = '/textures/trapez.webp';
 
 function resolveColor(colorId: string | undefined, colors: ColorOption[] = []): { hex: string; isWood: boolean; walnut: boolean } {

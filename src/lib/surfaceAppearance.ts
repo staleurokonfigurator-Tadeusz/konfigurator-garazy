@@ -2,8 +2,10 @@
 export function getSheetAppearance(isWood: boolean, finishType = '') {
   const finish = finishType.toLocaleLowerCase('pl-PL');
   return {
-    roughness: isWood ? 0.58 : finish.includes('mat') ? 0.76 : finish.includes('połysk') ? 0.38 : 0.54,
-    metalness: isWood ? 0.03 : 0.12,
-    envMapIntensity: 0.8,
+    // Lakierowana blacha lekko odbija niebo – ściany różnią się odcieniem
+    // zależnie od kąta, jak w rzeczywistości.
+    roughness: isWood ? 0.55 : finish.includes('mat') ? 0.68 : finish.includes('połysk') ? 0.4 : 0.5,
+    metalness: isWood ? 0.03 : finish.includes('mat') ? 0.18 : 0.3,
+    envMapIntensity: isWood ? 0.8 : 1.05,
   };
 }
