@@ -80,3 +80,13 @@ export function fitSheetProfileMaps(maps: SheetProfileMaps, widthMeters: number,
   ao.repeat.set(repeat[0], repeat[1]);
   return { normal, ao };
 }
+
+/**
+ * Dekor drewnopodobny ma mocny rysunek słojów, który „zjada” delikatne
+ * cieniowanie fal. Dla drewna przetłoczenia są więc wyraźniejsze.
+ */
+const WOOD_NORMAL_SCALE = new THREE.Vector2(2.1, 2.1);
+const SHEET_NORMAL_SCALE = new THREE.Vector2(1, 1);
+export function sheetReliefStrength(isWood: boolean) {
+  return { normalScale: isWood ? WOOD_NORMAL_SCALE : SHEET_NORMAL_SCALE, aoMapIntensity: isWood ? 1.9 : 0.9 };
+}
