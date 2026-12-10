@@ -858,18 +858,13 @@ export async function generateOfferPdf(input: OfferPdfInput, options: OfferPdfOp
  * Rysunek techniczny 2D (bez danych klienta i ceny): rzut z góry i cztery
  * elewacje z wymiarami dla każdego garażu, oraz widok wspólnego dachu.
  */
-export async function generateDrawingPdf(config: GarageConfig, options: { brand?: 'staleuro' | 'gardhouse'; download?: boolean } = {}) {
-  const { jsPDF } = await import('jspdf');
-  const doc = new jsPDF({ unit: 'mm', format: 'a4', compress: true, putOnlyUsedFonts: true });
-  await loadOfferFonts(doc);
-  const brand = options.brand === 'gardhouse' ? 'GARDHOUSE' : 'STAL EURO';
-  const accent = options.brand === 'gardhouse' ? '#ea580c' : '#dc2626';
-  const created = new Date().toLocaleDateString('pl-PL', { timeZone: 'Europe/Warsaw' });
-  const layout = createOfferLayout(doc, brand, created, accent, 'RYSUNEK TECHNICZNY', 'Data');
+type PdfLayout = ReturnType<typeof createOfferLayout>;
+
+/** Rzut z góry i cztery elewacje (każdego garażu) – wspólne dla rysunku i wizualizacji. */
+function addTechnicalDrawingPages(doc: import('jspdf').jsPDF, layout: PdfLayout, config: GarageConfig, startWithHeader: boolean) {
   const assembly = getAssemblyLayout(config);
   const sharedRoof = getSharedRoofProfile(config);
-  doc.setProperties({ title: `${brand} - rysunek techniczny`, subject: 'Rzut i elewacje garażu z wymiarami', author: brand, creator: 'Konfigurator obiektów' });
-  let first = true;
+  let first = startWithHeader;
   const page = (title: string) => { if (first) { layout.header(title); first = false; } else layout.page(title); };
 
   if (sharedRoof) {
@@ -910,13 +905,120 @@ export async function generateDrawingPdf(config: GarageConfig, options: { brand?
     layout.font(6.8, false, PDF_MUTED);
     doc.text(doc.splitTextToSize(PDF_ROOF_HEIGHT_NOTICE, 178), 16, 267);
   });
+}
+
+function downloadPdf(blob: Blob, fileName: string) {
+  const link = document.createElement('a');
+  link.href = URL.createObjectURL(blob);
+  link.download = fileName;
+  link.click();
+  window.setTimeout(() => URL.revokeObjectURL(link.href), 10_000);
+}
+
+export async function generateDrawingPdf(config: GarageConfig, options: { brand?: 'staleuro' | 'gardhouse'; download?: boolean } = {}) {
+  const { jsPDF } = await import('jspdf');
+  const doc = new jsPDF({ unit: 'mm', format: 'a4', compress: true, putOnlyUsedFonts: true });
+  await loadOfferFonts(doc);
+  const brand = options.brand === 'gardhouse' ? 'GARDHOUSE' : 'STAL EURO';
+  const accent = options.brand === 'gardhouse' ? '#ea580c' : '#dc2626';
+  const created = new Date().toLocaleDateString('pl-PL', { timeZone: 'Europe/Warsaw' });
+  const layout = createOfferLayout(doc, brand, created, accent, 'RYSUNEK TECHNICZNY', 'Data');
+  doc.setProperties({ title: `${brand} - rysunek techniczny`, subject: 'Rzut i elewacje garażu z wymiarami', author: brand, creator: 'Konfigurator obiektów' });
+  addTechnicalDrawingPages(doc, layout, config, true);
   const blob = doc.output('blob');
-  if (options.download !== false) {
-    const link = document.createElement('a');
-    link.href = URL.createObjectURL(blob);
-    link.download = 'rysunek-garazu.pdf';
-    link.click();
-    window.setTimeout(() => URL.revokeObjectURL(link.href), 10_000);
+  if (options.download !== false) downloadPdf(blob, 'rysunek-garazu.pdf');
+  return blob;
+}
+
+export interface VisualizationPdfShot { id: string; title: string; image: string; width: number; height: number }
+
+const ROOF_NAMES: Record<string, string> = {
+  'dual-slope': 'dwuspadowy (prawo–lewo)', 'dual-slope-front-back': 'dwuspadowy (przód–tył)',
+  'slope-front': 'jednospadowy w przód', 'slope-back': 'jednospadowy w tył', 'slope-left': 'jednospadowy w lewo', 'slope-right': 'jednospadowy w prawo',
+};
+const GATE_NAMES: Record<string, string> = { 'up-and-over': 'uchylna', swing: 'dwuskrzydłowa', sectional: 'segmentowa' };
+
+/**
+ * Dokument „Wizualizacja”: realistyczne ujęcia z każdej strony z wymiarami,
+ * zestawienie parametrów oraz rzuty techniczne – w jednym pliku PDF.
+ */
+export async function generateVisualizationPdf(config: GarageConfig, shots: VisualizationPdfShot[], options: { brand?: 'staleuro' | 'gardhouse'; colorLabel?: (id?: string) => string; download?: boolean } = {}) {
+  const { jsPDF } = await import('jspdf');
+  const doc = new jsPDF({ unit: 'mm', format: 'a4', compress: true, putOnlyUsedFonts: true });
+  await loadOfferFonts(doc);
+  const brand = options.brand === 'gardhouse' ? 'GARDHOUSE' : 'STAL EURO';
+  const accent = options.brand === 'gardhouse' ? '#ea580c' : '#dc2626';
+  const created = new Date().toLocaleDateString('pl-PL', { timeZone: 'Europe/Warsaw' });
+  const layout = createOfferLayout(doc, brand, created, accent, 'WIZUALIZACJA GARAŻU', 'Data');
+  const colorLabel = options.colorLabel || ((id?: string) => id || '—');
+  doc.setProperties({ title: `${brand} - wizualizacja garażu`, subject: 'Wizualizacja garażu z wymiarami', author: brand, creator: 'Konfigurator obiektów' });
+  const byId = (id: string) => shots.find(shot => shot.id === id);
+
+  const image = (shot: VisualizationPdfShot | undefined, y: number, height: number, caption?: string) => {
+    if (!shot) return;
+    if (caption) { layout.font(10, true); doc.text(caption, 16, y - 2.5); }
+    doc.setFillColor('#eef2f6');
+    doc.roundedRect(16, y, 178, height, 2, 2, 'F');
+    const w = Math.min(178, height * shot.width / shot.height), h = w * shot.height / shot.width;
+    doc.addImage(shot.image, 'JPEG', 16 + (178 - w) / 2, y + (height - h) / 2, w, h, undefined, 'FAST');
+  };
+
+  // 1. Strona tytułowa: główne ujęcie + parametry.
+  layout.header('Wizualizacja Twojego garażu');
+  image(byId('hero'), 54, 118.7);
+  const assembly = getAssemblyLayout(config);
+  const units = assembly.second ? [assembly.first, assembly.second] : [assembly.first];
+  const elements = units.flatMap(unit => unit.elements);
+  const count = (type: string) => elements.filter(el => el.type === type).length;
+  const gates = elements.filter(el => el.type === 'gate').map(el => `${GATE_NAMES[el.gateType || ''] || 'brama'} ${el.width} × ${el.height}`);
+  const builtArea = Math.round(assembly.width * (assembly.length + assembly.frontProjection)) / 10000;
+  const rows: [string, string][] = [
+    ['Wymiary całkowite', `${assembly.width} × ${assembly.length} cm`],
+    ['Wysokość do okapu (H min)', `${Math.min(...units.map(u => u.height))} cm`],
+    ['Dach', `${ROOF_NAMES[config.roofType] || config.roofType}, szczyt ≈ ${assembly.height + PREVIEW_ROOF_RISE_CM} cm`],
+    ['Powierzchnia zabudowy', `${builtArea.toLocaleString('pl-PL', { maximumFractionDigits: 2 })} m²`],
+    ['Materiał', config.buildingMaterial === 'pir' ? 'płyta warstwowa PIR' : 'blacha'],
+    ['Kolory', `ściany: ${colorLabel(config.wallColor)} · dach: ${colorLabel(config.roofColor)} · bramy: ${colorLabel(config.gateColor)}`],
+    ['Bramy', gates.join(', ') || 'brak'],
+    ['Drzwi / okna / świetliki', `${count('door')} / ${count('window') + count('pvc-window')} / ${count('skylight')}`],
+  ];
+  let y = 184;
+  layout.font(11, true); doc.text('Najważniejsze parametry', 16, y); y += 5;
+  rows.forEach(([label, value], index) => {
+    const lines: string[] = doc.splitTextToSize(safePdfText(value, 300), 118);
+    const height = Math.max(7.5, lines.length * 4 + 3.5);
+    if (index % 2 === 0) { doc.setFillColor('#f8fafc'); doc.rect(16, y, 178, height, 'F'); }
+    layout.font(8.5, false, PDF_MUTED); doc.text(label, 19, y + 5);
+    layout.font(8.5, true); doc.text(lines, 74, y + 5, { lineHeightFactor: 1.3 });
+    y += height;
+  });
+
+  // 2–4. Ujęcia z każdej strony, po dwa na stronie.
+  const pairs: [string, string, string][] = [
+    ['Widok z tyłu i z góry', 'rear', 'top'],
+    ['Elewacja frontowa i tylna', 'front', 'back'],
+    ['Elewacje boczne', 'left', 'right'],
+  ];
+  pairs.forEach(([title, a, b]) => {
+    if (!byId(a) && !byId(b)) return;
+    layout.page(title);
+    image(byId(a), 58, 96, byId(a)?.title);
+    image(byId(b), 166, 96, byId(b)?.title);
+  });
+  layout.font(7, false, PDF_MUTED);
+  doc.text(doc.splitTextToSize(`Wymiary w centymetrach. ${PDF_ROOF_HEIGHT_NOTICE} Wizualizacja poglądowa – kolory na ekranie i wydruku mogą nieznacznie różnić się od rzeczywistych.`, 178), 16, 268);
+
+  // 5+. Rzuty techniczne.
+  addTechnicalDrawingPages(doc, layout, config, false);
+
+  const total = doc.getNumberOfPages();
+  for (let index = 1; index <= total; index++) {
+    doc.setPage(index);
+    doc.setDrawColor('#e2e8f0'); doc.setLineWidth(0.25); doc.line(16, 279, 194, 279);
+    layout.font(7, false, PDF_MUTED); doc.text(`${brand}  |  Wizualizacja garażu  |  ${created}`, 16, 285);
+    layout.font(8, true, PDF_MUTED); doc.text(`${index} / ${total}`, 194, 285, { align: 'right' });
   }
+  const blob = doc.output('blob');
+  if (options.download !== false) downloadPdf(blob, 'wizualizacja-garazu.pdf');
   return blob;
 }
