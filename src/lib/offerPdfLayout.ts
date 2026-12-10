@@ -54,7 +54,7 @@ export function drawPdfImage(doc: jsPDF, image: string, x: number, y: number, wi
     imageWidth, imageHeight, undefined, 'FAST');
 }
 
-export function createOfferLayout(doc: jsPDF, brand: string, offerNumber: string, accent: string, documentLabel = 'OFERTA GARAŻU') {
+export function createOfferLayout(doc: jsPDF, brand: string, offerNumber: string, accent: string, documentLabel = 'OFERTA GARAŻU', numberPrefix = 'Oferta nr') {
   const font = (size = 9, bold = false, color = PDF_INK) => {
     doc.setFont(PDF_FONT, bold ? 'bold' : 'normal');
     doc.setFontSize(size);
@@ -69,7 +69,7 @@ export function createOfferLayout(doc: jsPDF, brand: string, offerNumber: string
     doc.text(documentLabel, PDF_MARGIN, 25);
     doc.setCharSpace(0);
     font(8, false, PDF_MUTED);
-    const numberLines: string[] = doc.splitTextToSize(`Oferta nr ${safePdfText(offerNumber, 60)}`, 72);
+    const numberLines: string[] = doc.splitTextToSize(`${numberPrefix} ${safePdfText(offerNumber, 60)}`, 72);
     doc.text(numberLines, 194, 17, { align: 'right', lineHeightFactor: 1.2 });
     doc.setDrawColor(PDF_LINE);
     doc.setLineWidth(0.25);

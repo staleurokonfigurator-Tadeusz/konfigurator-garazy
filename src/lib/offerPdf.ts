@@ -852,3 +852,71 @@ export async function generateOfferPdf(input: OfferPdfInput, options: OfferPdfOp
   return doc.output('arraybuffer');
 }
 
+
+
+/**
+ * Rysunek techniczny 2D (bez danych klienta i ceny): rzut z góry i cztery
+ * elewacje z wymiarami dla każdego garażu, oraz widok wspólnego dachu.
+ */
+export async function generateDrawingPdf(config: GarageConfig, options: { brand?: 'staleuro' | 'gardhouse'; download?: boolean } = {}) {
+  const { jsPDF } = await import('jspdf');
+  const doc = new jsPDF({ unit: 'mm', format: 'a4', compress: true, putOnlyUsedFonts: true });
+  await loadOfferFonts(doc);
+  const brand = options.brand === 'gardhouse' ? 'GARDHOUSE' : 'STAL EURO';
+  const accent = options.brand === 'gardhouse' ? '#ea580c' : '#dc2626';
+  const created = new Date().toLocaleDateString('pl-PL', { timeZone: 'Europe/Warsaw' });
+  const layout = createOfferLayout(doc, brand, created, accent, 'RYSUNEK TECHNICZNY', 'Data');
+  const assembly = getAssemblyLayout(config);
+  const sharedRoof = getSharedRoofProfile(config);
+  doc.setProperties({ title: `${brand} - rysunek techniczny`, subject: 'Rzut i elewacje garażu z wymiarami', author: brand, creator: 'Konfigurator obiektów' });
+  let first = true;
+  const page = (title: string) => { if (first) { layout.header(title); first = false; } else layout.page(title); };
+
+  if (sharedRoof) {
+    page('Jeden dach nad całym układem');
+    drawPdfCard(doc, 16, 68, 178, 155, '#f8fafc');
+    drawSharedAssemblyElevation(doc, config, 28, 98, 154, 80);
+  }
+  const units = assembly.second ? [assembly.first, assembly.second] : [assembly.first];
+  units.forEach((unit, unitIndex) => {
+    const label = assembly.second ? ' · Garaż ' + (unitIndex + 1) : '';
+    const carportWidth = getCarportWidthCm(unit);
+    const worldX = unitIndex === 0 ? assembly.firstX : assembly.secondX;
+    page('Rzut z góry' + label);
+    layout.font(9, false, PDF_MUTED);
+    doc.text('Rozmieszczenie otworów oraz wymiary w centymetrach.', 16, 55);
+    drawPdfCard(doc, 16, 66, 178, 126, '#f8fafc');
+    const planScale = Math.min(142 / (unit.width + carportWidth), 78 / (unit.length + getFrontCanopy(unit)));
+    drawDimensionPlan(doc, unit, 105 - (unit.width + carportWidth) * planScale / 2, 89, 142, 78);
+    layout.font(8, true, PDF_MUTED);
+    doc.text('PRZÓD GARAŻU', 105, 89 + unit.length * planScale + 17, { align: 'center' });
+    drawTechnicalLegend(doc, 202);
+    layout.font(10, true);
+    doc.text(`Wymiary: ${unit.width} × ${unit.length} cm, H min ${unit.height} cm`, 16, 240);
+    layout.font(9, false, PDF_MUTED);
+    doc.text(carportWidth > 0 ? `Łączna szerokość z wiatą: ${unit.width + carportWidth} cm.` : `Powierzchnia: ${(unit.width * unit.length / 10000).toLocaleString('pl-PL')} m².`, 16, 250);
+    layout.font(7.5, false, PDF_MUTED);
+    doc.text(doc.splitTextToSize(PDF_ROOF_HEIGHT_NOTICE, 178), 16, 264);
+
+    page('Cztery elewacje' + label);
+    layout.font(9, false, PDF_MUTED);
+    doc.text('Położenie bram, drzwi, okien i świetlików dla każdej ściany.', 16, 55);
+    [[16, 65, 85, 80], [109, 65, 85, 80], [16, 151, 85, 76], [109, 151, 85, 76]].forEach(([x, y, w, h]) => drawPdfCard(doc, x, y, w, h));
+    drawElevationPlan(doc, unit, 'front', 'Elewacja frontowa', 27, 93, 66, 38, sharedRoof, worldX);
+    drawElevationPlan(doc, unit, 'right', 'Elewacja prawa', 120, 93, 66, 38, sharedRoof, worldX);
+    drawElevationPlan(doc, unit, 'back', 'Elewacja tylna', 27, 180, 66, 38, sharedRoof, worldX);
+    drawElevationPlan(doc, unit, 'left', 'Elewacja lewa', 120, 180, 66, 38, sharedRoof, worldX);
+    drawTechnicalLegend(doc, 232, true);
+    layout.font(6.8, false, PDF_MUTED);
+    doc.text(doc.splitTextToSize(PDF_ROOF_HEIGHT_NOTICE, 178), 16, 267);
+  });
+  const blob = doc.output('blob');
+  if (options.download !== false) {
+    const link = document.createElement('a');
+    link.href = URL.createObjectURL(blob);
+    link.download = 'rysunek-garazu.pdf';
+    link.click();
+    window.setTimeout(() => URL.revokeObjectURL(link.href), 10_000);
+  }
+  return blob;
+}
