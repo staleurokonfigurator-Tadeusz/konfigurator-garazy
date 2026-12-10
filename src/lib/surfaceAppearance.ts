@@ -4,8 +4,8 @@ export function getSheetAppearance(isWood: boolean, finishType = '') {
   return {
     // Lakierowana blacha lekko odbija niebo – ściany różnią się odcieniem
     // zależnie od kąta, jak w rzeczywistości.
-    roughness: isWood ? 0.55 : finish.includes('mat') ? 0.68 : finish.includes('połysk') ? 0.4 : 0.5,
-    metalness: isWood ? 0.03 : finish.includes('mat') ? 0.18 : 0.3,
-    envMapIntensity: isWood ? 0.8 : 1.05,
+    roughness: isWood ? 0.42 : finish.includes('mat') ? 0.68 : finish.includes('połysk') ? 0.4 : 0.5,
+    metalness: isWood ? 0.08 : finish.includes('mat') ? 0.18 : 0.3,
+    envMapIntensity: isWood ? 1.1 : 1.05,
   };
 }
