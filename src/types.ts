@@ -4,7 +4,7 @@ export type GateType = 'up-and-over' | 'swing' | 'sectional';
 export type ProductType = 'garage' | 'trash';
 export type TrashPanelPattern = 'narrow' | 'wide' | 'mixed';
 
-export type SheetProfile = 'pionowe-t7' | 'poziome-t7' | 'pionowe-t14' | 'poziome-t14' | 'pionowe-t17' | 'poziome-t17';
+export type SheetProfile = 'pionowe-t7' | 'poziome-t7' | 'pionowe-t14' | 'poziome-t14' | 'pionowe-t17' | 'poziome-t17' | 'pionowe-rabek';
 
 export interface GarageElement {
   id: string;

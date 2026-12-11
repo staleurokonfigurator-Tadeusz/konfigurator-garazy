@@ -20,6 +20,8 @@ export interface VisualizationShot { id: ShotId; title: string; image: string; w
 export type VisualizationMode = 'fast' | 'photo';
 export interface VisualizationCaptureOptions {
   mode: VisualizationMode;
+  /** Szerokość ujęć w pikselach (np. mniejsza dla załącznika e-mail). */
+  width?: number;
   signal?: AbortSignal;
   /** done/total w ujęciach; `photo` = trwa render fotorealistyczny. */
   onProgress?: (done: number, total: number, photo: boolean) => void;
@@ -340,14 +342,14 @@ export default function VisualizationCapture({ config, register }: { config: Gar
   useEffect(() => { configRef.current = config; }, [config]);
 
   useEffect(() => {
-    const capture: VisualizationCaptureFn = async ({ mode, signal, onProgress }) => {
+    const capture: VisualizationCaptureFn = async ({ mode, signal, onProgress, width: requestedWidth }) => {
       const current = configRef.current;
       const info = buildingInfo(current);
       const theme = (getComputedStyle(document.querySelector('.garage-configurator') || document.documentElement).getPropertyValue('--theme').trim()) || '#e30613';
       const lowPower = getThreePerformanceProfile().lowPower;
       // Parametry testowe (tylko do sprawdzania działania): window.__vizTest = { width, budgetScale }.
       const test = (window as unknown as { __vizTest?: { width?: number; budgetScale?: number; envLevel?: number; exposure?: number; rawOutput?: boolean; samples?: number[] } }).__vizTest;
-      const width = test?.width || (lowPower ? 1600 : 2000);
+      const width = test?.width || requestedWidth || (lowPower ? 1600 : 2000);
       const context = gl.getContext();
       const maxSize = Math.min(gl.capabilities.maxTextureSize, Number(context.getParameter(context.MAX_RENDERBUFFER_SIZE)) || gl.capabilities.maxTextureSize);
       const supersample = Math.max(1, Math.min(lowPower ? 1.25 : 1.5, maxSize / width));

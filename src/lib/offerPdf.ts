@@ -64,6 +64,7 @@ const profileNames: Record<string, string> = {
   'pionowe-t7': 'Pionowe T-7', 'poziome-t7': 'Poziome T-7',
   'pionowe-t14': 'Pionowe T-14', 'poziome-t14': 'Poziome T-14',
   'pionowe-t17': 'Pionowe T-17 (mini rąbek)', 'poziome-t17': 'Poziome T-17',
+  'pionowe-rabek': 'Blacha na rąbek',
 };
 const faceNames: Record<WallFace, string> = { front: 'Przód', back: 'Tył', left: 'Lewa', right: 'Prawa' };
 const materialLabel = (config: GarageConfig) => config.buildingMaterial === 'pir' ? 'Płyta warstwowa PIR' : 'Blacha standardowa';
@@ -950,7 +951,14 @@ const GATE_NAMES: Record<string, string> = { 'up-and-over': 'uchylna', swing: 'd
  * Dokument „Wizualizacja”: realistyczne ujęcia z każdej strony z wymiarami,
  * zestawienie parametrów oraz rzuty techniczne – w jednym pliku PDF.
  */
-export async function generateVisualizationPdf(config: GarageConfig, shots: VisualizationPdfShot[], options: { brand?: 'staleuro' | 'gardhouse'; colorLabel?: (id?: string) => string; download?: boolean } = {}) {
+export interface VisualizationQuote {
+  /** Dane klienta i pełna specyfikacja – dołączane jako strona „Zapytanie o wycenę”. */
+  customer: [string, string][];
+  spec: [string, string][];
+  number?: string;
+}
+
+export async function generateVisualizationPdf(config: GarageConfig, shots: VisualizationPdfShot[], options: { brand?: 'staleuro' | 'gardhouse'; colorLabel?: (id?: string) => string; download?: boolean; quote?: VisualizationQuote } = {}) {
   const { jsPDF } = await import('jspdf');
   const doc = new jsPDF({ unit: 'mm', format: 'a4', compress: true, putOnlyUsedFonts: true });
   await loadOfferFonts(doc);
@@ -1018,6 +1026,18 @@ export async function generateVisualizationPdf(config: GarageConfig, shots: Visu
 
   // 5+. Rzuty techniczne.
   addTechnicalDrawingPages(doc, layout, config, false);
+
+  // Zapytanie o wycenę: dane klienta i pełna specyfikacja (kolory, profile, elementy, opcje).
+  if (options.quote) {
+    const title = options.quote.number ? `Zapytanie o wycenę ${options.quote.number}` : 'Zapytanie o wycenę';
+    layout.page(title);
+    let qy = layout.section('Dane klienta', 58);
+    qy = layout.table(['Dane', 'Wartość'], options.quote.customer, [48, 130], qy, `${title} (cd.)`);
+    qy += 9;
+    if (qy > 240) { layout.page(`${title} (cd.)`); qy = 58; }
+    qy = layout.section('Pełna specyfikacja projektu', qy);
+    layout.table(['Element', 'Wybór klienta'], options.quote.spec, [48, 130], qy, `${title} (cd.)`);
+  }
 
   const total = doc.getNumberOfPages();
   for (let index = 1; index <= total; index++) {

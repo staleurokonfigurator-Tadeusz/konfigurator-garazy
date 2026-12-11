@@ -2,7 +2,7 @@ import type { GarageConfig } from '@/types';
 
 export interface SavedProject { version: 1; id: string; name: string; savedAt: string; config: GarageConfig }
 const roofs = ['dual-slope', 'dual-slope-front-back', 'slope-front', 'slope-back', 'slope-left', 'slope-right'];
-const profiles = ['pionowe-t7','poziome-t7','pionowe-t14','poziome-t14','pionowe-t17','poziome-t17'];
+const profiles = ['pionowe-t7','poziome-t7','pionowe-t14','poziome-t14','pionowe-t17','poziome-t17','pionowe-rabek'];
 const colorFields = ['wallColor','roofColor','gateColor','doorColor','windowColor','cornerFlashingColor','roofFlashingColor','gutterColor'];
 const profileFields = ['wallProfile','roofProfile','gateProfile','doorProfile'];
 const finiteBetween = (value: unknown, min: number, max: number) => typeof value === 'number' && Number.isFinite(value) && value >= min && value <= max;

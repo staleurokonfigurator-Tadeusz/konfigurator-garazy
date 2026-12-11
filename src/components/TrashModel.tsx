@@ -14,10 +14,10 @@ interface TrashModelProps {
 
 interface ColorOption { id: string; label?: string; type?: string; hex?: string; texture?: string }
 
-import { GOLDEN_OAK_TEXTURE, DARK_WALNUT_TEXTURE, WOOD_NORMAL_TEXTURE } from '@/lib/woodTextures';
+import { GOLDEN_OAK_TEXTURE, DARK_WALNUT_TEXTURE, WINCHESTER_TEXTURE, WOOD_NORMAL_TEXTURE } from '@/lib/woodTextures';
 const SHEET_TEXTURE = '/textures/trapez.webp';
 
-function resolveColor(colorId: string | undefined, colors: ColorOption[] = []): { hex: string; isWood: boolean; walnut: boolean } {
+function resolveColor(colorId: string | undefined, colors: ColorOption[] = []): { hex: string; isWood: boolean; walnut: boolean; winchester?: boolean } {
   if (!colorId) return { hex: '#d4d4d4', isWood: false, walnut: false };
   if (colorId.startsWith('#')) return { hex: colorId, isWood: false, walnut: false };
   const normalizedId = String(colorId).trim().toLowerCase();
@@ -29,6 +29,7 @@ function resolveColor(colorId: string | undefined, colors: ColorOption[] = []): 
     hex: found.hex || '#d4d4d4',
     isWood,
     walnut: /orzech|walnut/.test(signature),
+    winchester: /winchester/.test(signature),
   };
 }
 
@@ -69,11 +70,12 @@ export default function TrashModel({ config, colors = [], lowPower = false }: Tr
 
   // Tekstury są lokalne, małe i współdzielone przez wszystkie panele. Nie pobieramy
   // już osobnej tekstury z WordPressa dla każdego elementu modelu.
-  const [oakSource, walnutSource, normalSource, sheetSource] = useTexture([
+  const [oakSource, walnutSource, normalSource, sheetSource, winchesterSource] = useTexture([
     GOLDEN_OAK_TEXTURE,
     DARK_WALNUT_TEXTURE,
     WOOD_NORMAL_TEXTURE,
     SHEET_TEXTURE,
+    WINCHESTER_TEXTURE,
   ]);
   const textures = useMemo(() => {
     const prepare = (source: THREE.Texture, colorSpace: THREE.ColorSpace, repeatX: number, repeatY: number) => {
@@ -88,10 +90,11 @@ export default function TrashModel({ config, colors = [], lowPower = false }: Tr
     return {
       oak: prepare(oakSource, THREE.SRGBColorSpace, 1.5, 0.7),
       walnut: prepare(walnutSource, THREE.SRGBColorSpace, 1.5, 0.7),
+      winchester: prepare(winchesterSource, THREE.SRGBColorSpace, 1.5, 0.7),
       normal: prepare(normalSource, THREE.NoColorSpace, 1.5, 0.7),
       sheet: prepare(sheetSource, THREE.SRGBColorSpace, 2, 2),
     };
-  }, [lowPower, normalSource, oakSource, sheetSource, walnutSource]);
+  }, [lowPower, normalSource, oakSource, sheetSource, walnutSource, winchesterSource]);
 
   useEffect(() => () => {
     Object.values(textures).forEach(texture => texture.dispose());
@@ -110,7 +113,7 @@ export default function TrashModel({ config, colors = [], lowPower = false }: Tr
     const roof = new Map<string, THREE.MeshStandardMaterial>();
     const create = (colorId: string, useSheetTexture: boolean) => {
       const resolved = resolveColor(colorId, colors);
-      const woodTexture = resolved.walnut ? textures.walnut : textures.oak;
+      const woodTexture = resolved.winchester ? textures.winchester : resolved.walnut ? textures.walnut : textures.oak;
       return new THREE.MeshStandardMaterial({
         color: resolved.isWood ? '#ffffff' : resolved.hex,
         map: resolved.isWood ? woodTexture : useSheetTexture ? textures.sheet : null,
