@@ -14,7 +14,7 @@ import { getCarportSides, getCarportSettings, getCarportLayout, getCarportSlatCo
 import { isPirGarage } from '@/lib/garageMaterial';
 import { getSheetAppearance } from '@/lib/surfaceAppearance';
 import { createSheetProfileMaps, fitSheetProfileMaps, sheetReliefStrength, type SheetProfileMaps } from '@/lib/sheetProfileTextures';
-import { GOLDEN_OAK_TEXTURE, DARK_WALNUT_TEXTURE, WOOD_NORMAL_TEXTURE } from '@/lib/woodTextures';
+import { GOLDEN_OAK_TEXTURE, DARK_WALNUT_TEXTURE, WINCHESTER_TEXTURE, WOOD_NORMAL_TEXTURE } from '@/lib/woodTextures';
 
 function getColorAppearance(isWood: boolean, colorId: string | undefined, colors: { id: string; type?: string }[]) {
   return getSheetAppearance(isWood, colors.find(color => String(color.id) === colorId)?.type || '');
@@ -32,7 +32,7 @@ interface GarageModelProps {
   gatesOpen?: boolean;
 }
 
-const PROFILE_TYPES: SheetProfile[] = ['pionowe-t7', 'poziome-t7', 'pionowe-t14', 'poziome-t14', 'pionowe-t17', 'poziome-t17'];
+const PROFILE_TYPES: SheetProfile[] = ['pionowe-t7', 'poziome-t7', 'pionowe-t14', 'poziome-t14', 'pionowe-t17', 'poziome-t17', 'pionowe-rabek'];
 const LOCAL_WOOD_TEXTURES = new Set([GOLDEN_OAK_TEXTURE, DARK_WALNUT_TEXTURE]);
 
 type ProfileOpening = {
@@ -137,7 +137,9 @@ function resolveColor(colorId: string | undefined, colors: any[] = []): { hex: s
   // Najpopularniejsze dekory są utrzymywane razem z aplikacją. Dzięki temu
   // model, eksport GLB i PDF nie zależą od CORS ani od chwilowej dostępności
   // zewnętrznego hostingu mediów WordPressa.
-  if (normalizedId === 'zloty-dab' || /z[lł]ot|golden|d[aą]b|oak/.test(colorSignature)) {
+  if (/winchester/.test(colorSignature)) {
+    textureUrl = WINCHESTER_TEXTURE;
+  } else if (normalizedId === 'zloty-dab' || /z[lł]ot|golden|d[aą]b|oak/.test(colorSignature)) {
     textureUrl = GOLDEN_OAK_TEXTURE;
   } else if (normalizedId === 'ciemny-orzech' || /orzech|walnut/.test(colorSignature)) {
     textureUrl = DARK_WALNUT_TEXTURE;

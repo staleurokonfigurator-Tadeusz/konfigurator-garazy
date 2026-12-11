@@ -2,7 +2,7 @@
 
 import { useEffect, useMemo } from 'react';
 import { useTexture } from '@react-three/drei';
-import { GOLDEN_OAK_TEXTURE, DARK_WALNUT_TEXTURE } from '@/lib/woodTextures';
+import { GOLDEN_OAK_TEXTURE, DARK_WALNUT_TEXTURE, WINCHESTER_TEXTURE } from '@/lib/woodTextures';
 import * as THREE from 'three';
 import type { GarageConfig } from '@/types';
 import { getAssemblyLayout, getSharedRoofProfile, sharedRoofHeightAt } from '@/lib/garageAssembly';
@@ -14,17 +14,18 @@ function materialColor(id: string, colors: Color[]) {
   const entry = colors.find(color=>color.id===id);
   const wood = /drewn/i.test(entry?.type || '') || Boolean(entry?.texture);
   const walnut = /orzech|walnut/i.test(`${id} ${entry?.label || ''}`);
-  return {wood,walnut,hex: id.startsWith('#') ? id : entry?.hex || '#555555',type:entry?.type || ''};
+  const winchester = /winchester/i.test(`${id} ${entry?.label || ''}`);
+  return {wood,walnut,winchester,hex: id.startsWith('#') ? id : entry?.hex || '#555555',type:entry?.type || ''};
 }
 export default function MiddleCarport({config,colors}: {config: GarageConfig;colors: Color[]}) {
   const layout = getAssemblyLayout(config);
   const width = layout.gap / 100, depth = layout.middleLength / 100;
   const posts = materialColor(config.cornerFlashingColor,colors);
-  const [oak,walnut] = useTexture([GOLDEN_OAK_TEXTURE,DARK_WALNUT_TEXTURE]);
-  const textures = useMemo(()=>[oak,walnut].map(source=>{
+  const [oak,walnut,winchester] = useTexture([GOLDEN_OAK_TEXTURE,DARK_WALNUT_TEXTURE,WINCHESTER_TEXTURE]);
+  const textures = useMemo(()=>[oak,walnut,winchester].map(source=>{
     const texture=source.clone(); texture.wrapS=texture.wrapT=THREE.RepeatWrapping;
     texture.colorSpace=THREE.SRGBColorSpace;texture.anisotropy=2; return texture;
-  }),[oak,walnut]);
+  }),[oak,walnut,winchester]);
   useEffect(()=>()=>textures.forEach(texture=>texture.dispose()),[textures]);
   const sharedRoof = getSharedRoofProfile(config);
   const recess = config.assembly?.middleType === 'recess';
@@ -48,7 +49,7 @@ export default function MiddleCarport({config,colors}: {config: GarageConfig;col
     return <mesh key={key} castShadow position={center} quaternion={rotation}><boxGeometry args={[0.08,direction.length(),0.12]}/>{postMaterial}</mesh>;
   };
   const crossPoints = Array.from(new Set([-width/2+0.07,sharedRoof && config.roofType === 'dual-slope' ? Math.max(-width/2+0.07,Math.min(width/2-0.07,((sharedRoof.minX+sharedRoof.maxX)/2-layout.middleX)/100)) : 0,width/2-0.07])).sort((a,b)=>a-b);
-  const postMaterial = <meshStandardMaterial color={posts.wood ? '#ffffff':posts.hex} map={posts.wood? textures[posts.walnut?1:0]:undefined} {...getSheetAppearance(posts.wood,posts.type)} />;
+  const postMaterial = <meshStandardMaterial color={posts.wood ? '#ffffff':posts.hex} map={posts.wood? textures[posts.winchester?2:posts.walnut?1:0]:undefined} {...getSheetAppearance(posts.wood,posts.type)} />;
   return <group name="middleCarport" position={[layout.middleX/100,0,(layout.length-layout.middleLength)/200]}>
     {!sharedRoof && <GarageModel config={roofConfig} colors={colors} roofOnly />}
     {recess && <GarageModel config={roofConfig} colors={colors} recessWallsOnly sharedRoof={sharedRoof || undefined} worldX={layout.middleX} />}

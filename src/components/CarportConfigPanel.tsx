@@ -2,9 +2,11 @@
 
 import { GarageConfig, RoofType, WallFace } from '@/types';
 import { Home, Maximize, PaintBucket, Settings, Edit2, ChevronDown } from 'lucide-react';
+import { pricesVisible } from '@/lib/priceVisibility';
 import { useMemo, useState, Dispatch, SetStateAction } from 'react';
 
 interface ConfigPanelProps {
+  onRequestQuote?: () => void;
   config: GarageConfig;
   setConfig: Dispatch<SetStateAction<GarageConfig>>;
   appData: any;
@@ -23,7 +25,8 @@ function Section({ title, icon, children, defaultOpen = true }: { title: string;
   );
 }
 
-export default function CarportConfigPanel({ config, setConfig, appData }: ConfigPanelProps) {
+export default function CarportConfigPanel({ config, setConfig, appData, onRequestQuote }: ConfigPanelProps) {
+  const showPrices = pricesVisible(appData);
   const [activeColorEdit, setActiveColorEdit] = useState<string | null>(null);
   
   const pricing = appData.pricing || {};
@@ -221,13 +224,15 @@ export default function CarportConfigPanel({ config, setConfig, appData }: Confi
       </Section>
       
       <div className="mt-8 bg-zinc-900 border border-zinc-800 rounded-2xl p-6 shadow-xl text-white">
-        <div className="flex justify-between items-end mb-6 pb-4 border-b border-zinc-700">
+        {showPrices ? <div className="flex justify-between items-end mb-6 pb-4 border-b border-zinc-700">
           <span className="text-zinc-400 font-medium">Szacowana Cena:</span>
           <span className="text-3xl font-extrabold text-[var(--theme)]">{calculatedPrice} zł</span>
-        </div>
-        <button className="w-full font-bold py-4 px-6 rounded-xl text-lg uppercase transition-all shadow-md bg-[var(--theme)] hover:opacity-90 text-white cursor-pointer">
+        </div> : <p className="mb-5 border-b border-zinc-700 pb-4 text-sm leading-relaxed text-zinc-300">Wyślij nam swój projekt – przygotujemy wycenę z montażem i odezwiemy się najszybciej, jak to możliwe.</p>}
+        {showPrices ? <button className="w-full font-bold py-4 px-6 rounded-xl text-lg uppercase transition-all shadow-md bg-[var(--theme)] hover:opacity-90 text-white cursor-pointer">
           Wybierz Wiatę
-        </button>
+        </button> : <button type="button" onClick={() => onRequestQuote?.()} className="w-full font-black py-4 px-6 rounded-xl text-lg uppercase transition-all shadow-md bg-[var(--theme)] hover:opacity-90 text-white cursor-pointer">
+          Poproś o wycenę
+        </button>}
       </div>
     </div>
   );

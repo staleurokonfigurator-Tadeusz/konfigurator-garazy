@@ -1,7 +1,7 @@
 "use client";
 
 import { GarageConfig, RoofType, WallFace, GarageElement, GateType, SheetProfile, CarportFace } from '@/types';
-import { Home, Maximize, PaintBucket, Plus, Trash2, BoxSelect, Layers, ChevronDown, Edit2, Settings, Smartphone, Eye, FileText } from 'lucide-react';
+import { Home, Maximize, PaintBucket, Plus, Trash2, BoxSelect, Layers, ChevronDown, Edit2, Settings, Smartphone, Eye, FileText, Mail } from 'lucide-react';
 import { isAddonAvailable, isReinforcedFrameAddon, cleanUnavailableOptions, updateGarageElement } from '@/lib/garageOptions';
 import { v4 as uuidv4 } from 'uuid';
 import React, { useMemo, useState, Dispatch, SetStateAction } from 'react';
@@ -10,6 +10,7 @@ import { getTrustedParentOrigin, postCheckoutToWordPress, WORDPRESS_MESSAGE_VERS
 import EditableDimension from './EditableDimension';
 import { getCarportSides, getCarportSettings, withCarportSettings, getAnchoringPrice, isAnchoringAddon, getCarportSlatColor, getCarportSlatCount, setCarportSlatColors, getGateColor, type CarportSide } from '@/lib/garageExtras';
 import { calculateGaragePrice } from '@/lib/garagePricing';
+import { pricesVisible } from '@/lib/priceVisibility';
 import { getFrontCanopy, hasSharedAssemblyRoof } from '@/lib/garageAssembly';
 import RoofTypeIcon from './RoofTypeIcon';
 import { GARAGE_HEIGHT_LABEL, ROOF_HEIGHT_NOTICE } from '@/lib/roofDimensions';
@@ -18,6 +19,8 @@ import { getPirPricePerM2, isPirGarage, MAX_GARAGE_WIDTH_CM, MAX_GARAGE_LENGTH_C
 const OfferDialog = dynamic(() => import('@/components/OfferDialog'), { ssr: false });
 
 interface ConfigPanelProps {
+  /** Otwiera formularz „Poproś o wycenę” (gdy ceny są ukryte). */
+  onRequestQuote?: () => void;
   config: GarageConfig;
   assemblyConfig?: GarageConfig;
   assemblyControls?: React.ReactNode;
@@ -58,7 +61,7 @@ function Section({ title, icon, children, defaultOpen = true }: { title: string;
   );
 }
 
-export default function ConfigPanel({ config, assemblyConfig, assemblyControls, onDisableCarports, outerCarportSide, setConfig, selectedWall, setSelectedWall, appData, isGeneratingAR, setIsGeneratingAR, isReadOnly = false, isOfferMode = false, onCaptureViewsChange, storeUrl, requestARExport, activeDimId, setActiveDimId }: ConfigPanelProps) {
+export default function ConfigPanel({ config, assemblyConfig, assemblyControls, onDisableCarports, outerCarportSide, setConfig, selectedWall, setSelectedWall, appData, isGeneratingAR, setIsGeneratingAR, isReadOnly = false, isOfferMode = false, onCaptureViewsChange, storeUrl, requestARExport, activeDimId, setActiveDimId, onRequestQuote }: ConfigPanelProps) {
   const [activeColorEdit, setActiveColorEdit] = useState<string | null>(null);
   // Edytor lameli wiaty: wybrana ściana i zaznaczone lamele (osobno dla lewej i prawej wiaty).
   const [slatUi, setSlatUi] = useState<Partial<Record<CarportSide, { face: CarportFace; selected: number[] }>>>({});
@@ -102,6 +105,8 @@ export default function ConfigPanel({ config, assemblyConfig, assemblyControls, 
   const secondaryRoof = sharedRoof && outerCarportSide === 'right';
   const assemblyDisabled = Boolean(orderConfig.assembly) && appData?.features?.twoGarages === false;
   const calculatedPrice = useMemo(() => calculateGaragePrice(orderConfig, appData || {}), [orderConfig, appData]);
+  // Ceny liczone jak zawsze, ale klient ich nie widzi (patrz lib/priceVisibility).
+  const showPrices = pricesVisible(appData, isOfferMode);
 
   const updateConfig = <K extends keyof GarageConfig>(key: K, value: GarageConfig[K]) => {
     if (isReadOnly) return;
@@ -270,7 +275,7 @@ export default function ConfigPanel({ config, assemblyConfig, assemblyControls, 
                     <div className="h-9 w-9 shrink-0 rounded-lg border border-zinc-600 shadow-sm" style={{backgroundColor: c.hex}}></div>
                   )}
                   <span className="min-w-0 flex-1 break-words text-[11px] font-bold leading-snug text-zinc-200">
-                    {c.label} {safeNum(c.price) > 0 ? <span className="mt-1 block font-black text-[var(--theme)]">+{c.price} zł</span> : ''}
+                    {c.label} {showPrices && safeNum(c.price) > 0 ? <span className="mt-1 block font-black text-[var(--theme)]">+{c.price} zł</span> : ''}
                   </span>
                 </button>
               ))}
@@ -341,8 +346,8 @@ export default function ConfigPanel({ config, assemblyConfig, assemblyControls, 
       {sharedRoof && <p className="mb-4 rounded-xl border border-zinc-200 bg-zinc-50 p-3 text-sm leading-relaxed text-zinc-700">W tym układzie dach jest jeden. Wysokość okapu zmieniasz wspólnie dla obu garaży. Materiał, kolor i wypust wspólnego dachu ustawiasz przy garażu 1.</p>}
       <Section title="Materiał ścian i dachu" icon={<Layers size={20} />}>
         <div className="grid grid-cols-1 min-[420px]:grid-cols-2 gap-3">
-          {([{ id: 'sheet', label: 'Standardowa blacha', detail: 'Cena według cennika' },
-            { id: 'pir', label: 'Płyta warstwowa PIR', detail: `${pirPricePerM2} zł / m² garażu · rynny, 1 brama i profil 60×40 w cenie` }] as const).map(material => (
+          {([{ id: 'sheet', label: 'Standardowa blacha', detail: showPrices ? 'Cena według cennika' : 'Blacha trapezowa lub na rąbek' },
+            { id: 'pir', label: 'Płyta warstwowa PIR', detail: showPrices ? `${pirPricePerM2} zł / m² garażu · rynny, 1 brama i profil 60×40 w cenie` : 'Ocieplone ściany i dach · rynny, 1 brama i profil 60×40 w zestawie' }] as const).map(material => (
             <button key={material.id} disabled={isReadOnly} aria-pressed={(isPir ? 'pir' : 'sheet') === material.id}
               onClick={() => updateConfig('buildingMaterial', material.id)}
               className={`rounded-xl border-2 p-3 text-left ${(isPir ? 'pir' : 'sheet') === material.id ? 'border-[var(--theme)] bg-zinc-50' : 'border-zinc-200 bg-white'} disabled:cursor-not-allowed`}>
@@ -351,7 +356,7 @@ export default function ConfigPanel({ config, assemblyConfig, assemblyControls, 
             </button>
           ))}
         </div>
-        {isPir && <p className="mt-3 text-xs text-zinc-600">Cena PIR za powierzchnię szerokość × długość obejmuje ściany, dach, orynnowanie, jedną bramę i profil wzmocniony 60×40. Kolejne bramy, dodatki i dopłaty za wysokość według cennika.</p>}
+        {isPir && showPrices && <p className="mt-3 text-xs text-zinc-600">Cena PIR za powierzchnię szerokość × długość obejmuje ściany, dach, orynnowanie, jedną bramę i profil wzmocniony 60×40. Kolejne bramy, dodatki i dopłaty za wysokość według cennika.</p>}
       </Section>
       <Section title="Wybierz Typ Garażu" icon={<Home size={20} />}>
         <div className="grid grid-cols-2 gap-3">
@@ -627,6 +632,7 @@ export default function ConfigPanel({ config, assemblyConfig, assemblyControls, 
                     <option value="poziome-t14">Poziome T14</option>
                     <option value="pionowe-t17">Pionowe T17</option>
                     <option value="poziome-t17">Poziome T17</option>
+                    <option value="pionowe-rabek">Na rąbek</option>
                   </select>
                 </div>
               )}
@@ -652,7 +658,7 @@ export default function ConfigPanel({ config, assemblyConfig, assemblyControls, 
                       onChange={(e) => updateElement(gate.id, { hasDoor: e.target.checked })} 
                       className="w-4 h-4 rounded text-[var(--theme)] focus:ring-[var(--theme)]" 
                     />
-                    Dodatkowe drzwi w bramie (+{safeNum(pricing.door_in_gate_v)} zł)
+                    Dodatkowe drzwi w bramie{showPrices && <> (+{safeNum(pricing.door_in_gate_v)} zł)</>}
                   </label>
                 </div>
               )}
@@ -830,7 +836,7 @@ export default function ConfigPanel({ config, assemblyConfig, assemblyControls, 
               <span className="text-sm font-semibold text-zinc-700">Dach: Blachodachówka</span>
             </div>
             <span className="text-xs font-bold text-[var(--theme)] bg-[var(--theme)]/10 px-2 py-1 rounded">
-              {isPir ? 'Niedostępne dla PIR' : `+${Math.round((config.width / 100) * (config.length / 100) * safeNum(pricing.roof_tile_v))} zł`}
+              {isPir ? 'Niedostępne dla PIR' : showPrices ? `+${Math.round((config.width / 100) * (config.length / 100) * safeNum(pricing.roof_tile_v))} zł` : 'Opcja'}
             </span>
           </label>
 
@@ -840,7 +846,7 @@ export default function ConfigPanel({ config, assemblyConfig, assemblyControls, 
               <span className="text-sm font-semibold text-zinc-700">Rynny i rury spustowe</span>
             </div>
             <span className="text-xs font-bold text-[var(--theme)] bg-[var(--theme)]/10 px-2 py-1 rounded">
-              {isPir ? 'W cenie PIR' : <>+{Math.round((config.roofType === 'dual-slope' ? (config.length / 100) * 2 : config.roofType === 'dual-slope-front-back' ? (config.width / 100) * 2 : (config.roofType === 'slope-back' || config.roofType === 'slope-front' ? (config.width / 100) : (config.length / 100))) * safeNum(pricing.gutter_v))} zł</>}
+              {isPir ? (showPrices ? 'W cenie PIR' : 'W zestawie PIR') : !showPrices ? 'Opcja' : <>+{Math.round((config.roofType === 'dual-slope' ? (config.length / 100) * 2 : config.roofType === 'dual-slope-front-back' ? (config.width / 100) * 2 : (config.roofType === 'slope-back' || config.roofType === 'slope-front' ? (config.width / 100) : (config.length / 100))) * safeNum(pricing.gutter_v))} zł</>}
             </span>
           </label>
 
@@ -850,7 +856,7 @@ export default function ConfigPanel({ config, assemblyConfig, assemblyControls, 
               <span className="text-sm font-semibold text-zinc-700">Obróbki narożne ściany</span>
             </div>
             <span className="text-xs font-bold text-zinc-500 bg-zinc-100 px-2 py-1 rounded">
-              {pricing.flash_corner_t === 'pct' ? `+${safeNum(pricing.flash_corner_v)}%` : `+${safeNum(pricing.flash_corner_v)} zł`}
+              {!showPrices ? 'Opcja' : pricing.flash_corner_t === 'pct' ? `+${safeNum(pricing.flash_corner_v)}%` : `+${safeNum(pricing.flash_corner_v)} zł`}
             </span>
           </label>
 
@@ -860,7 +866,7 @@ export default function ConfigPanel({ config, assemblyConfig, assemblyControls, 
               <span className="text-sm font-semibold text-zinc-700">Obróbki krawędzi dachu</span>
             </div>
             <span className="text-xs font-bold text-zinc-500 bg-zinc-100 px-2 py-1 rounded">
-              {pricing.flash_roof_t === 'pct' ? `+${safeNum(pricing.flash_roof_v)}%` : `+${safeNum(pricing.flash_roof_v)} zł`}
+              {!showPrices ? 'Opcja' : pricing.flash_roof_t === 'pct' ? `+${safeNum(pricing.flash_roof_v)}%` : `+${safeNum(pricing.flash_roof_v)} zł`}
             </span>
           </label>
 
@@ -873,7 +879,8 @@ export default function ConfigPanel({ config, assemblyConfig, assemblyControls, 
             else if (opt.type === 'm2') priceLabel = `+${safeNum(opt.price)} zł / m²`;
             else if (opt.type === 'mb') priceLabel = `+${safeNum(opt.price)} zł / mb`;
 
-            if (included) priceLabel = 'W cenie PIR';
+            if (included) priceLabel = showPrices ? 'W cenie PIR' : 'W zestawie PIR';
+            else if (!showPrices) priceLabel = 'Opcja';
             return (
               <label key={opt.id} className={`flex items-center justify-between p-3 rounded-lg border border-zinc-200 hover:bg-zinc-50 transition-colors bg-white shadow-sm ${isReadOnly ? 'cursor-not-allowed opacity-90' : 'cursor-pointer'}`}>
                 <div className="flex items-center gap-3">
@@ -899,6 +906,7 @@ export default function ConfigPanel({ config, assemblyConfig, assemblyControls, 
               { id: 'poziome-t14', label: 'Poziome T-14', lines: '= = = =' },
               { id: 'pionowe-t17', label: 'Pionowe T-17 (mini rąbek)', lines: '|  |  |  |' },
               { id: 'poziome-t17', label: 'Poziome T-17', lines: '=  =  =  =' },
+              { id: 'pionowe-rabek', label: 'Blacha na rąbek', lines: '|    |    |' },
             ].map(prof => (
               <button 
                 key={prof.id} 
@@ -985,7 +993,7 @@ export default function ConfigPanel({ config, assemblyConfig, assemblyControls, 
       </Section>
       
       <div className="mt-8 bg-zinc-900 border border-zinc-800 rounded-2xl p-6 shadow-xl text-white">
-        {!isReadOnly && (
+        {!isReadOnly && showPrices && (
           <div className="flex flex-col gap-2 mb-4">
             <label className="text-sm font-semibold text-zinc-300">Województwo {!isOfferMode && <span className="text-red-500">*</span>}</label>
             <select 
@@ -1000,10 +1008,10 @@ export default function ConfigPanel({ config, assemblyConfig, assemblyControls, 
             </select>
           </div>
         )}
-        <div className={`flex justify-between items-end mb-6 ${isReadOnly ? 'pb-0 border-none' : 'pb-4 border-b border-zinc-700'}`}>
+        {showPrices ? <div className={`flex justify-between items-end mb-6 ${isReadOnly ? 'pb-0 border-none' : 'pb-4 border-b border-zinc-700'}`}>
           <span className="text-zinc-400 font-medium">Cena całkowita:</span>
           <span className="text-3xl font-extrabold text-[var(--theme)]">{calculatedPrice} zł</span>
-        </div>
+        </div> : !isReadOnly && <p className="mb-5 border-b border-zinc-700 pb-4 text-sm leading-relaxed text-zinc-300">Wyślij nam swój projekt – przygotujemy wycenę z montażem i odezwiemy się najszybciej, jak to możliwe.</p>}
         
         <button 
           onClick={() => setIsGeneratingAR && setIsGeneratingAR(true)} 
@@ -1023,7 +1031,17 @@ export default function ConfigPanel({ config, assemblyConfig, assemblyControls, 
           </button>
         )}
 
-        {!isReadOnly && !isOfferMode && (
+        {!isReadOnly && !isOfferMode && !showPrices && (
+          <button
+            onClick={() => onRequestQuote?.()}
+            disabled={assemblyDisabled}
+            className="w-full font-black py-4 px-6 rounded-xl text-lg uppercase transition-all shadow-md bg-[var(--theme)] hover:opacity-90 text-white cursor-pointer disabled:opacity-50 flex justify-center items-center gap-2"
+          >
+            {assemblyDisabled ? 'Wybierz układ z jednym garażem' : <><Mail size={20} /> Poproś o wycenę</>}
+          </button>
+        )}
+
+        {!isReadOnly && !isOfferMode && showPrices && (
           <button 
             onClick={handleCheckout} 
             disabled={isProcessing || assemblyDisabled}

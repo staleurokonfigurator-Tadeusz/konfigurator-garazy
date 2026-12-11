@@ -2,6 +2,7 @@
 
 import dynamic from 'next/dynamic';
 import { ChevronDown, DoorOpen, Edit2, Eye, FileDown, Home, Maximize, PaintBucket, Trash2 } from 'lucide-react';
+import { pricesVisible } from '@/lib/priceVisibility';
 import { useMemo, useState, type Dispatch, type SetStateAction } from 'react';
 import { v4 as uuidv4 } from 'uuid';
 import type { GarageConfig, GarageElement, GateType, RoofType, SheetProfile, WallFace } from '@/types';
@@ -12,6 +13,7 @@ import { getTrashPanelBands, getTrashPanelColor, getTrashPanelPatternSettings, g
 const OfferDialog = dynamic(() => import('./OfferDialog'), { ssr: false });
 
 interface ConfigPanelProps {
+  onRequestQuote?: () => void;
   config: GarageConfig;
   setConfig: Dispatch<SetStateAction<GarageConfig>>;
   appData: {
@@ -51,7 +53,8 @@ function Section({ title, icon, children, defaultOpen = true }: { title: string;
   </section>;
 }
 
-export default function TrashConfigPanel({ config, setConfig, appData, selectedWall, setSelectedWall, isOfferMode = false, storeUrl, requestARExport, onCaptureViewsChange, activeDimId, setActiveDimId }: ConfigPanelProps) {
+export default function TrashConfigPanel({ config, setConfig, appData, selectedWall, setSelectedWall, isOfferMode = false, storeUrl, requestARExport, onCaptureViewsChange, activeDimId, setActiveDimId, onRequestQuote }: ConfigPanelProps) {
+  const showPrices = pricesVisible(appData, isOfferMode);
   const [colorTarget, setColorTarget] = useState<ColorTarget | null>(null);
   const [elementError, setElementError] = useState('');
   const [offerOpen, setOfferOpen] = useState(false);
@@ -189,7 +192,7 @@ export default function TrashConfigPanel({ config, setConfig, appData, selectedW
       {colorTarget && <div className="mt-4 rounded-xl border-2 border-zinc-200 bg-white p-4 text-zinc-900 shadow-inner"><div className="mb-3 flex items-center justify-between gap-3"><div><strong className="text-zinc-900">Wybierz kolor</strong>{colorTarget.kind === 'panels' && <p className="text-xs font-normal text-zinc-500">Kolor zostanie zastosowany do {colorTarget.indexes.length} zaznaczonych paneli.</p>}</div><button type="button" onClick={() => setColorTarget(null)} className="shrink-0 text-sm font-semibold text-zinc-500 hover:text-zinc-900">Zamknij ✕</button></div><div className="space-y-4">{colorGroups.map(group => <div key={group.title}><h4 className="mb-2 text-xs font-black uppercase tracking-wider text-zinc-500">{group.title}</h4><div className="grid grid-cols-2 gap-2 xl:grid-cols-3">{group.items.map(color => <button type="button" key={color.id} onClick={() => selectColor(color.id)} className="flex min-w-0 items-center gap-2 rounded-lg border border-zinc-200 bg-white p-2 text-left text-zinc-900 hover:border-[var(--theme)]"><span className="h-8 w-8 shrink-0 rounded border bg-cover bg-center" style={color.texture ? { backgroundImage: `url(${color.texture})` } : { backgroundColor: color.hex }} /><span className="truncate text-xs font-bold text-zinc-800">{color.label}</span></button>)}</div></div>)}</div></div>}
     </Section>
 
-    <div className="rounded-2xl bg-zinc-900 p-6 text-white shadow-xl"><div className="mb-5 flex items-end justify-between border-b border-zinc-700 pb-4"><span className="text-sm text-zinc-400">Cena orientacyjna</span><strong className="text-3xl text-[var(--theme)]">{estimatedPrice.toLocaleString('pl-PL')} zł</strong></div>{isOfferMode ? <button type="button" onClick={() => setOfferOpen(true)} className="flex w-full items-center justify-center gap-2 rounded-xl bg-[var(--theme)] py-4 text-lg font-black uppercase"><FileDown size={20} /> Przygotuj ofertę</button> : <button type="button" className="w-full rounded-xl bg-[var(--theme)] py-4 text-lg font-black uppercase">Wybierz wiatę śmietnikową</button>}</div>
+    <div className="rounded-2xl bg-zinc-900 p-6 text-white shadow-xl">{showPrices ? <div className="mb-5 flex items-end justify-between border-b border-zinc-700 pb-4"><span className="text-sm text-zinc-400">Cena orientacyjna</span><strong className="text-3xl text-[var(--theme)]">{estimatedPrice.toLocaleString('pl-PL')} zł</strong></div> : <p className="mb-5 border-b border-zinc-700 pb-4 text-sm leading-relaxed text-zinc-300">Wyślij nam swój projekt – przygotujemy wycenę z montażem i odezwiemy się najszybciej, jak to możliwe.</p>}{isOfferMode ? <button type="button" onClick={() => setOfferOpen(true)} className="flex w-full items-center justify-center gap-2 rounded-xl bg-[var(--theme)] py-4 text-lg font-black uppercase"><FileDown size={20} /> Przygotuj ofertę</button> : (showPrices ? <button type="button" className="w-full rounded-xl bg-[var(--theme)] py-4 text-lg font-black uppercase">Wybierz wiatę śmietnikową</button> : <button type="button" onClick={() => onRequestQuote?.()} className="w-full rounded-xl bg-[var(--theme)] py-4 text-lg font-black uppercase text-white">Poproś o wycenę</button>)}</div>
 
     {offerOpen && <OfferDialog productType="trash" config={{ ...config, productType: 'trash' }} estimatedPrice={estimatedPrice} colors={colors} addons={appData.addons || []} selectedWall={selectedWall} setSelectedWall={setSelectedWall} onClose={() => setOfferOpen(false)} storeUrl={storeUrl || appData.storeUrl} requestARExport={requestARExport} onCaptureViewsChange={onCaptureViewsChange} />}
   </div>;

@@ -212,7 +212,8 @@ function describe(config: GarageConfig, colorLabel: (id?: string) => string) {
   ];
 }
 
-export function CompareDialog({ variant, current, colors, onClose, onRestore, onSave }: {
+export function CompareDialog({ variant, current, colors, onClose, onRestore, onSave, showPrices = true }: {
+  showPrices?: boolean;
   variant: SavedVariant | null; current: SavedVariant; colors: { id: string; label?: string }[];
   onClose: () => void; onRestore: () => void; onSave: () => void;
 }) {
@@ -233,13 +234,13 @@ export function CompareDialog({ variant, current, colors, onClose, onRestore, on
           <p className="mb-1.5 text-[11px] font-black uppercase tracking-wider text-zinc-500">{label as string}</p>
           {/* eslint-disable-next-line @next/next/no-img-element */}
           {v.image ? <img src={v.image} alt={label as string} className="aspect-[4/3] w-full rounded-xl bg-zinc-100 object-cover" /> : <div className="aspect-[4/3] w-full rounded-xl bg-zinc-100" />}
-          <p className="mt-2 text-xl font-black text-zinc-900 md:text-2xl">{formatPrice(v.price)}</p>
+          {showPrices && <p className="mt-2 text-xl font-black text-zinc-900 md:text-2xl">{formatPrice(v.price)}</p>}
         </div>;
       })}
     </div>
-    <p className={`mt-2 text-sm font-bold ${diff > 0 ? 'text-amber-700' : diff < 0 ? 'text-emerald-700' : 'text-zinc-500'}`}>
+    {showPrices && <p className={`mt-2 text-sm font-bold ${diff > 0 ? 'text-amber-700' : diff < 0 ? 'text-emerald-700' : 'text-zinc-500'}`}>
       {diff === 0 ? 'Oba warianty mają tę samą cenę.' : `Wariant B jest ${diff > 0 ? 'droższy' : 'tańszy'} o ${formatPrice(Math.abs(diff))}.`}
-    </p>
+    </p>}
     <div className="mt-4 overflow-hidden rounded-xl border border-zinc-200">
       {a.map(([label, valueA], index) => {
         const valueB = b[index][1];
@@ -403,5 +404,87 @@ export function VisualizationDialog({ state, onClose, onDownload, onRetry, onCho
         <button type="button" onClick={onDownload} className="flex flex-1 items-center justify-center gap-2 rounded-xl bg-[var(--theme)] py-3 text-sm font-bold text-white"><Download size={16} />Pobierz PDF ponownie</button>
       </div>
     </div>}
+  </Dialog>;
+}
+
+/* ------------------------------------------------------------------ */
+/* Zapytanie o wycenę                                                  */
+/* ------------------------------------------------------------------ */
+
+export interface QuoteDraft {
+  name: string; phone: string; email: string;
+  street: string; postalCode: string; city: string;
+  notes: string; consent: boolean; website: string;
+}
+export const EMPTY_QUOTE_DRAFT: QuoteDraft = { name: '', phone: '', email: '', street: '', postalCode: '', city: '', notes: '', consent: false, website: '' };
+
+export interface QuoteState {
+  status: 'form' | 'sending' | 'done' | 'error';
+  step?: string;
+  progress?: number;
+  message?: string;
+}
+
+export function QuoteDialog({ state, draft, setDraft, onSubmit, onClose }: {
+  state: QuoteState; draft: QuoteDraft; setDraft: (next: QuoteDraft) => void;
+  onSubmit: () => void; onClose: () => void;
+}) {
+  const busy = state.status === 'sending';
+  const [touched, setTouched] = useState(false);
+  const set = (key: keyof QuoteDraft) => (event: { target: { value: string } }) => setDraft({ ...draft, [key]: event.target.value });
+  const emailOk = /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(draft.email.trim());
+  const phoneOk = draft.phone.replace(/\D/g, '').length >= 9;
+  const postalOk = /^\d{2}-?\d{3}$/.test(draft.postalCode.trim());
+  const missing = {
+    name: !draft.name.trim(), phone: !phoneOk, email: !emailOk,
+    street: !draft.street.trim(), postalCode: !postalOk, city: !draft.city.trim(), consent: !draft.consent,
+  };
+  const valid = !Object.values(missing).some(Boolean);
+  const field = 'mt-1 w-full rounded-xl border bg-white px-3.5 py-2.5 text-sm text-zinc-900 outline-none focus:border-[var(--theme)] focus:ring-2 focus:ring-[var(--theme)]/20';
+  const border = (bad: boolean) => touched && bad ? 'border-red-400' : 'border-zinc-300';
+  const label = 'block text-xs font-bold text-zinc-700';
+  const submit = (event: { preventDefault: () => void }) => {
+    event.preventDefault();
+    setTouched(true);
+    if (valid && !busy) onSubmit();
+  };
+
+  return <Dialog title="Poproś o wycenę" onClose={busy ? () => undefined : onClose}>
+    {state.status === 'done' ? <div className="py-2 text-center">
+      <span className="mx-auto mb-3 flex h-14 w-14 items-center justify-center rounded-full bg-emerald-50 text-emerald-600"><Check size={28} /></span>
+      <p className="text-base font-black text-zinc-900">Dziękujemy! Zapytanie zostało wysłane.</p>
+      <p className="mt-2 text-sm text-zinc-600">Otrzymaliśmy Twój projekt z wizualizacją i wymiarami. Przygotujemy wycenę i skontaktujemy się telefonicznie lub e-mailem.</p>
+      <button type="button" onClick={onClose} className="mt-5 w-full rounded-xl bg-[var(--theme)] py-3 text-sm font-bold text-white">Zamknij</button>
+    </div> : busy ? <div className="py-4">
+      <div className="mb-3 flex items-center gap-3">
+        <div className="h-7 w-7 shrink-0 animate-spin rounded-full border-[3px] border-[var(--theme)] border-t-transparent" />
+        <p className="text-sm font-bold text-zinc-800">{state.step || 'Wysyłam zapytanie…'}</p>
+      </div>
+      <div className="h-2 overflow-hidden rounded-full bg-zinc-100"><div className="h-full rounded-full bg-[var(--theme)] transition-all duration-300" style={{ width: `${Math.round((state.progress || 0) * 100)}%` }} /></div>
+      <p className="mt-3 text-xs text-zinc-500">Dołączamy wizualizację z każdej strony, wymiary i rzuty. Nie zamykaj strony.</p>
+    </div> : <form onSubmit={submit} noValidate className="space-y-3">
+      <p className="text-sm text-zinc-600">Wyślij nam swój projekt – dołączymy do niego wizualizację i wymiary. Przygotujemy wycenę z montażem i odezwiemy się najszybciej, jak to możliwe.</p>
+      {state.status === 'error' && <p className="rounded-xl bg-red-50 p-3 text-sm font-semibold text-red-700">{state.message || 'Nie udało się wysłać zapytania. Spróbuj ponownie.'}</p>}
+      <label className={label}>Imię i nazwisko *<input autoComplete="name" value={draft.name} onChange={set('name')} maxLength={120} className={`${field} ${border(missing.name)}`} /></label>
+      <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+        <label className={label}>Telefon *<input type="tel" autoComplete="tel" inputMode="tel" value={draft.phone} onChange={set('phone')} maxLength={40} className={`${field} ${border(missing.phone)}`} /></label>
+        <label className={label}>E-mail *<input type="email" autoComplete="email" inputMode="email" value={draft.email} onChange={set('email')} maxLength={160} className={`${field} ${border(missing.email)}`} /></label>
+      </div>
+      <p className="pt-1 text-[11px] font-black uppercase tracking-[0.14em] text-zinc-500">Adres montażu</p>
+      <label className={label}>Ulica i numer (lub nr działki) *<input autoComplete="street-address" value={draft.street} onChange={set('street')} maxLength={160} className={`${field} ${border(missing.street)}`} /></label>
+      <div className="grid grid-cols-[7.5rem_1fr] gap-3">
+        <label className={label}>Kod pocztowy *<input autoComplete="postal-code" inputMode="numeric" placeholder="00-000" value={draft.postalCode} onChange={set('postalCode')} maxLength={6} className={`${field} ${border(missing.postalCode)}`} /></label>
+        <label className={label}>Miejscowość *<input autoComplete="address-level2" value={draft.city} onChange={set('city')} maxLength={80} className={`${field} ${border(missing.city)}`} /></label>
+      </div>
+      <label className={label}>Uwagi (opcjonalnie)<textarea value={draft.notes} onChange={set('notes')} maxLength={3000} rows={3} placeholder="Np. termin montażu, rodzaj podłoża, dojazd, dodatkowe pytania" className={`${field} border-zinc-300 resize-y`} /></label>
+      {/* Pole-pułapka na boty – niewidoczne dla ludzi. */}
+      <input tabIndex={-1} autoComplete="off" aria-hidden="true" value={draft.website} onChange={set('website')} className="absolute -left-[9999px] h-0 w-0 opacity-0" />
+      <label className={`flex items-start gap-2.5 rounded-xl p-2 text-xs text-zinc-600 ${touched && missing.consent ? 'bg-red-50' : ''}`}>
+        <input type="checkbox" checked={draft.consent} onChange={event => setDraft({ ...draft, consent: event.target.checked })} className="mt-0.5 h-4 w-4 shrink-0 rounded border-zinc-300 text-[var(--theme)]" />
+        <span>Wyrażam zgodę na przetwarzanie moich danych w celu przygotowania wyceny i kontaktu w tej sprawie. *</span>
+      </label>
+      {touched && !valid && <p className="text-xs font-semibold text-red-600">Uzupełnij zaznaczone pola{missing.postalCode && draft.postalCode ? ' (kod pocztowy w formacie 00-000)' : ''}.</p>}
+      <button type="submit" className="flex w-full items-center justify-center gap-2 rounded-xl bg-[var(--theme)] py-3.5 text-sm font-black uppercase text-white shadow-sm hover:brightness-110">Wyślij zapytanie</button>
+    </form>}
   </Dialog>;
 }
