@@ -6,6 +6,8 @@ import type { SheetProfile } from '@/types';
  * i dotychczasowym wzorom T-7 / T-14 / T-17, żeby profile były rozpoznawalne.
  */
 export function getSheetProfileSpec(profile: SheetProfile) {
+  // Blacha na rąbek: szerokie, płaskie pola i wąski, wysoki rąbek co ok. 40 cm.
+  if (profile.includes('rabek')) return { pitch: 0.4, crest: 0.012, base: 0.034, depth: 0.022 };
   if (profile.includes('t17')) return { pitch: 0.34, crest: 0.05, base: 0.13, depth: 0.017 };
   if (profile.includes('t14')) return { pitch: 0.22, crest: 0.04, base: 0.1, depth: 0.014 };
   return { pitch: 0.13, crest: 0.028, base: 0.064, depth: 0.007 };
