@@ -1,6 +1,6 @@
 import { previewRoofHeight, elevationPosition, planOpeningRange, PDF_ROOF_HEIGHT_NOTICE, PREVIEW_ROOF_RISE_CM } from './roofDimensions';
 import { getAssemblyLayout, getFrontCanopy, getSharedRoofProfile, sharedRoofHeightAt, type SharedRoofProfile } from './garageAssembly';
-import { getCarportLayout, getCarportSides, getCarportSettings } from './garageExtras';
+import { getCarportLayout, getCarportSides, getCarportSettings, getCarportSlatCount, getGateColor } from './garageExtras';
 import type { GarageConfig, GarageElement, ProductType, WallFace } from '@/types';
 import { getTrashPanelBands, getTrashPanelColor, getTrashPanelPatternSettings, getTrashWallPanelHeightCm } from './trashPanels';
 import {
@@ -637,7 +637,15 @@ export async function generateOfferPdf(input: OfferPdfInput, options: OfferPdfOp
   const carportDetails = getPdfCarports(config).map(item => {
     const walls = (['front','back','side'] as const).filter(face => item.walls[face])
       .map(face => face === 'front' ? 'przód' : face === 'back' ? 'tył' : 'bok').join(', ');
-    return `${item.side === 'left' ? 'Lewa' : 'Prawa'}: ${item.width} cm / słupy: ${color(item.postColor)}\nZabudowa: ${walls || 'bez zabudowy'}`;
+    // Lamele w kolorach wybranych osobno: „przód: 1–3 Złoty dąb; 7 Antracyt”.
+    const slatCount = getCarportSlatCount(config);
+    const slatLines = (['front','back','side'] as const).filter(face => item.walls[face] && (item.slatColors[face] || []).some(Boolean)).map(face => {
+      const groups = new Map<string, number[]>();
+      (item.slatColors[face] || []).forEach((id, index) => { if (id && index < slatCount) groups.set(id, [...(groups.get(id) || []), index + 1]); });
+      const text = Array.from(groups.entries()).map(([id, numbers]) => `${numbers.join(', ')}: ${color(id)}`).join('; ');
+      return `Lamele (${face === 'front' ? 'przód' : face === 'back' ? 'tył' : 'bok'}, licząc od dołu) ${text}`;
+    });
+    return `${item.side === 'left' ? 'Lewa' : 'Prawa'}: ${item.width} cm / słupy: ${color(item.postColor)}\nZabudowa: ${walls || 'bez zabudowy'}${slatLines.length ? '\n' + slatLines.join('\n') : ''}`;
   }).join('\n');
   const garageDetails = [
     ['Wymiary garażu', `${config.width} x ${config.length} x ${config.height} cm (szer. x dł. x wysokość niższej ściany)`],
@@ -649,7 +657,7 @@ export async function generateOfferPdf(input: OfferPdfInput, options: OfferPdfOp
     ['Pokrycie dachu', config.buildingMaterial === 'pir' ? `${materialLabel(config)} / ${profileLabel('pionowe-t7')}` : config.extraOptions?.includes('roofTile') ? 'Blachodachówka' : `Blacha trapezowa / ${profileLabel('pionowe-t7')}`],
     ['Ściany', `${config.buildingMaterial === 'pir' ? materialLabel(config) : profileLabel(config.wallProfile)}\nKolor: ${color(config.wallColor)}`],
     ['Dach - kolor', color(config.roofColor)],
-    ['Bramy - wykończenie', `${profileLabel(config.gateProfile)}\nKolor: ${color(config.gateColor)}`],
+    ['Bramy - wykończenie', `${profileLabel(config.gateProfile)}\nKolor: ${color(config.gateColor)}${config.elements.some(element => element.type === 'gate' && element.color) ? '\nCzęść bram w innym kolorze – patrz tabela elementów' : ''}`],
     ['Drzwi / okna - kolory', `Drzwi: ${color(config.doorColor)}\nOkna: ${color(config.windowColor)}`],
     ['Rynny i rury spustowe', config.buildingMaterial === 'pir' ? `Tak, w cenie PIR / ${color(config.gutterColor)}` : config.gutters ? `Tak / ${color(config.gutterColor)}` : 'Nie'],
     ['Obróbki narożne', config.extraOptions?.includes('cornerFlashings') ? `Tak / ${color(config.cornerFlashingColor)}` : 'Nie'],
@@ -678,7 +686,7 @@ export async function generateOfferPdf(input: OfferPdfInput, options: OfferPdfOp
     const rows = config.elements.map((element, index) => {
       const width = element.wall === 'front' || element.wall === 'back' ? config.width : config.length;
       const left = Math.max(0, Math.min(width - element.width, width / 2 + element.x - element.width / 2));
-      return [String(index + 1).padStart(2, '0'), elementDescription(element) + (config.buildingMaterial === 'pir' && element === config.elements.find(item => item.type === 'gate') ? ' / W cenie PIR' : ''), faceNames[element.wall],
+      return [String(index + 1).padStart(2, '0'), elementDescription(element) + (element.type === 'gate' ? `\nKolor: ${color(getGateColor(config, element))}` : '') + (config.buildingMaterial === 'pir' && element === config.elements.find(item => item.type === 'gate') ? ' / W cenie PIR' : ''), faceNames[element.wall],
         `${element.width} x ${element.height} cm`, `L: ${Math.round(left)} cm\nP: ${Math.round(element.y)} cm`];
     });
     specY = layout.table(['LP.', 'ELEMENT / WARIANT', 'ŚCIANA', 'SZER. x WYS.', 'POŁOŻENIE'], rows, [12, 60, 23, 38, 45], specY, 'Elementy - ciąg dalszy' + unitLabel);
