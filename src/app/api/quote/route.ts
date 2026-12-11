@@ -2,6 +2,8 @@ import { NextResponse } from 'next/server';
 import nodemailer from 'nodemailer';
 
 /**
+ * ZAPASOWA wysyłka zapytań – używana tylko poza WordPressem. Na stronie konfiguratora e-mail
+ * wysyła WordPress (wtyczka, akcja garage_quote_request) i ta trasa nie jest potrzebna.
  * Zapytanie o wycenę z konfiguratora → e-mail do biura (z PDF wizualizacji w załączniku).
  *
  * Wymagane zmienne środowiskowe (Vercel → Settings → Environment Variables):
