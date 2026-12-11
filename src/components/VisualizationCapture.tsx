@@ -248,7 +248,7 @@ export default function VisualizationCapture({ config, register }: { config: Gar
       const theme = (getComputedStyle(document.querySelector('.garage-configurator') || document.documentElement).getPropertyValue('--theme').trim()) || '#e30613';
       const lowPower = getThreePerformanceProfile().lowPower;
       // Parametry testowe (tylko do sprawdzania działania): window.__vizTest = { width, budgetScale, fast }.
-      const test = (window as unknown as { __vizTest?: { width?: number; budgetScale?: number; fast?: boolean } }).__vizTest;
+      const test = (window as unknown as { __vizTest?: { width?: number; budgetScale?: number; realistic?: boolean } }).__vizTest;
       const width = test?.width || (lowPower ? 1600 : 2000);
       const prevSize = gl.getSize(new THREE.Vector2());
       const prevRatio = gl.getPixelRatio();
@@ -260,9 +260,9 @@ export default function VisualizationCapture({ config, register }: { config: Gar
       let session: PathTraceSession | null = null;
       try {
         if (fog) { fog.near = 500; fog.far = 2000; }
-        // Fotorealizm wszędzie poza telefonami (tam szybkie ujęcia, by nie przegrzewać urządzenia).
-        const phone = window.matchMedia('(pointer: coarse)').matches && Math.min(window.screen.width, window.screen.height) < 820;
-        if (!phone && !test?.fast) {
+        // Path tracing wyłączony: na zwykłych komputerach biurowych trwał zbyt długo i blokował
+        // przeglądarkę. Zostaje tylko do testów (window.__vizTest = { realistic: true }).
+        if (test?.realistic) {
           gl.setPixelRatio(1);
           gl.setSize(width, Math.round(width / SHOTS[0].aspect), false);
           try { session = await createPathTraceSession(gl, scene); }
