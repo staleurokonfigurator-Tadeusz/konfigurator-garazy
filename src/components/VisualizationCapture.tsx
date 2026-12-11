@@ -7,7 +7,7 @@ import type { GarageConfig, GarageElement, WallFace } from '@/types';
 import { getAssemblyLayout } from '@/lib/garageAssembly';
 import { PREVIEW_ROOF_RISE_CM } from '@/lib/roofDimensions';
 import { getThreePerformanceProfile } from '@/lib/threePerformance';
-import { createPathTraceSession, type PathTraceSession } from '@/lib/pathTraceCapture';
+import { abortError, createPathTraceSession, type PathTraceSession } from '@/lib/pathTraceCapture';
 import { ELEMENT_NAMES, elementCenter, frontSegments, openingOutline } from './GarageDimensions';
 
 /**
@@ -17,19 +17,27 @@ import { ELEMENT_NAMES, elementCenter, frontSegments, openingOutline } from './G
  */
 export type ShotId = 'hero' | 'rear' | 'front' | 'back' | 'left' | 'right' | 'top';
 export interface VisualizationShot { id: ShotId; title: string; image: string; width: number; height: number }
-export type VisualizationCaptureFn = (onProgress?: (done: number, total: number, realistic: boolean) => void) => Promise<VisualizationShot[]>;
+export type VisualizationMode = 'fast' | 'photo';
+export interface VisualizationCaptureOptions {
+  mode: VisualizationMode;
+  signal?: AbortSignal;
+  /** done/total w ujęciach; `photo` = trwa render fotorealistyczny. */
+  onProgress?: (done: number, total: number, photo: boolean) => void;
+}
+export type VisualizationCaptureFn = (options: VisualizationCaptureOptions) => Promise<VisualizationShot[]>;
 
 type V3 = [number, number, number];
-interface ShotDef { id: ShotId; title: string; dir: V3; fov: number; aspect: number; fill: [number, number]; up?: V3; budget: number }
+/** `photo` – ujęcie „jak zdjęcie”: aparat na wysokości oczu, pionowe krawędzie proste. */
+interface ShotDef { id: ShotId; title: string; dir: V3; fov: number; aspect: number; fill: [number, number]; up?: V3; photo?: boolean; sun?: V3 }
 
 const SHOTS: ShotDef[] = [
-  { id: 'hero', title: 'Widok z przodu', dir: [1, 0.4, 1.35], fov: 30, aspect: 3 / 2, fill: [0.88, 0.82], budget: 14000 },
-  { id: 'rear', title: 'Widok z tyłu', dir: [-1, 0.4, -1.35], fov: 30, aspect: 16 / 9, fill: [0.86, 0.8], budget: 9000 },
-  { id: 'front', title: 'Elewacja frontowa', dir: [0, 0.16, 1], fov: 24, aspect: 16 / 9, fill: [0.72, 0.6], budget: 6000 },
-  { id: 'back', title: 'Elewacja tylna', dir: [0, 0.16, -1], fov: 24, aspect: 16 / 9, fill: [0.72, 0.6], budget: 6000 },
-  { id: 'left', title: 'Elewacja lewa', dir: [-1, 0.16, 0], fov: 24, aspect: 16 / 9, fill: [0.72, 0.6], budget: 6000 },
-  { id: 'right', title: 'Elewacja prawa', dir: [1, 0.16, 0], fov: 24, aspect: 16 / 9, fill: [0.72, 0.6], budget: 6000 },
-  { id: 'top', title: 'Widok z góry', dir: [0, 1, 0.001], fov: 30, aspect: 16 / 9, fill: [0.74, 0.7], up: [0, 0, -1], budget: 6000 },
+  { id: 'hero', title: 'Widok z przodu', dir: [1, 0, 1.35], fov: 38, aspect: 3 / 2, fill: [0.8, 0.66], photo: true, sun: [-0.55, 0.85, 1] },
+  { id: 'rear', title: 'Widok z tyłu', dir: [-1, 0, -1.35], fov: 36, aspect: 16 / 9, fill: [0.8, 0.66], photo: true, sun: [0.55, 0.85, -1] },
+  { id: 'front', title: 'Elewacja frontowa', dir: [0, 0.16, 1], fov: 24, aspect: 16 / 9, fill: [0.72, 0.6] },
+  { id: 'back', title: 'Elewacja tylna', dir: [0, 0.16, -1], fov: 24, aspect: 16 / 9, fill: [0.72, 0.6] },
+  { id: 'left', title: 'Elewacja lewa', dir: [-1, 0.16, 0], fov: 24, aspect: 16 / 9, fill: [0.72, 0.6] },
+  { id: 'right', title: 'Elewacja prawa', dir: [1, 0.16, 0], fov: 24, aspect: 16 / 9, fill: [0.72, 0.6] },
+  { id: 'top', title: 'Widok z góry', dir: [0, 1, 0.001], fov: 30, aspect: 16 / 9, fill: [0.74, 0.7], up: [0, 0, -1] },
 ];
 
 const INK = '#1f2937';
@@ -102,6 +110,51 @@ function fitCamera(camera: THREE.PerspectiveCamera, dir: THREE.Vector3, target: 
     center.addScaledVector(right, cx * halfW).addScaledVector(upward, cy * halfH);
     place(distance, center);
   }
+}
+
+/**
+ * Kadr „jak z aparatu”: obiektyw na wysokości oczu (1,6 m), patrzy poziomo – pionowe krawędzie
+ * garażu zostają pionowe (jak w fotografii architektury), a bryłę centruje przesunięcie obiektywu.
+ */
+function fitPhotoCamera(camera: THREE.PerspectiveCamera, dir: THREE.Vector3, target: THREE.Vector3, corners: V3[], fill: [number, number], W: number, H: number) {
+  const eye = 1.6;
+  const flat = new THREE.Vector3(dir.x, 0, dir.z).normalize();
+  const v = new THREE.Vector3();
+  const center = new THREE.Vector3(target.x, eye, target.z);
+  const place = (distance: number) => {
+    camera.clearViewOffset();
+    camera.up.set(0, 1, 0);
+    camera.position.copy(center).addScaledVector(flat, distance);
+    camera.lookAt(center);
+    camera.updateMatrixWorld();
+    camera.updateProjectionMatrix();
+  };
+  const extent = () => {
+    let minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity;
+    corners.forEach(c => { v.set(...c).project(camera); minX = Math.min(minX, v.x); maxX = Math.max(maxX, v.x); minY = Math.min(minY, v.y); maxY = Math.max(maxY, v.y); });
+    return { minX, maxX, minY, maxY };
+  };
+  for (let pass = 0; pass < 2; pass++) {
+    let lo = 2, hi = 400;
+    for (let i = 0; i < 40; i++) {
+      const mid = (lo + hi) / 2;
+      place(mid);
+      const e = extent();
+      const fits = (e.maxX - e.minX) / 2 <= fill[0] && (e.maxY - e.minY) / 2 <= fill[1] && Number.isFinite(e.minX);
+      if (fits) hi = mid; else lo = mid;
+    }
+    place(hi);
+    // Wyśrodkowanie w poziomie: przesuwamy aparat w bok (bez obrotu).
+    const e = extent();
+    const right = new THREE.Vector3().setFromMatrixColumn(camera.matrixWorld, 0);
+    const halfW = Math.tan(THREE.MathUtils.degToRad(camera.fov / 2)) * hi * camera.aspect;
+    center.addScaledVector(right, (e.minX + e.maxX) / 2 * halfW);
+  }
+  // Przesunięcie obiektywu w pionie (shift) – bryła na środku kadru, linie pionowe bez zbieżności.
+  const e = extent();
+  const cy = (e.minY + e.maxY) / 2;
+  camera.setViewOffset(W, H, 0, -cy * H / 2, W, H);
+  camera.updateProjectionMatrix();
 }
 
 /* ------------------------------------------------------------------ */
@@ -236,77 +289,215 @@ function annotate(ctx: CanvasRenderingContext2D, camera: THREE.PerspectiveCamera
 /* Komponent w <Canvas>                                                */
 /* ------------------------------------------------------------------ */
 
+const sleep = (ms: number) => new Promise(resolve => setTimeout(resolve, ms));
+
+/**
+ * Szybkie ujęcie w lepszej jakości: render w podwyższonej rozdzielczości (gładkie krawędzie)
+ * z cieniowaniem otoczenia (przyciemnienia w narożnikach, pod okapem i przy ziemi).
+ */
+async function createRasterRenderer(gl: THREE.WebGLRenderer, scene: THREE.Scene) {
+  try {
+    const [{ EffectComposer }, { RenderPass }, { GTAOPass }, { OutputPass }] = await Promise.all([
+      import('three/examples/jsm/postprocessing/EffectComposer.js'),
+      import('three/examples/jsm/postprocessing/RenderPass.js'),
+      import('three/examples/jsm/postprocessing/GTAOPass.js'),
+      import('three/examples/jsm/postprocessing/OutputPass.js'),
+    ]);
+    const target = new THREE.WebGLRenderTarget(16, 16, { type: THREE.HalfFloatType });
+    const composer = new EffectComposer(gl, target);
+    composer.setPixelRatio(1);
+    const camera = new THREE.PerspectiveCamera();
+    const renderPass = new RenderPass(scene, camera);
+    const ao = new GTAOPass(scene, camera, 16, 16);
+    ao.blendIntensity = 0.85;
+    ao.updateGtaoMaterial({ radius: 0.45, distanceExponent: 1.4, thickness: 1, scale: 1, samples: 16, distanceFallOff: 1 });
+    ao.updatePdMaterial({ lumaPhi: 10, depthPhi: 2, normalPhi: 3, radius: 6, rings: 2, samples: 16 });
+    composer.addPass(renderPass);
+    composer.addPass(ao);
+    composer.addPass(new OutputPass());
+    return {
+      render(view: THREE.PerspectiveCamera, width: number, height: number) {
+        camera.copy(view);
+        camera.updateMatrixWorld();
+        camera.updateProjectionMatrix();
+        composer.setSize(width, height);
+        composer.render();
+      },
+      dispose() { composer.dispose(); ao.dispose(); target.dispose(); },
+    };
+  } catch (error) {
+    console.warn('Cieniowanie otoczenia niedostępne – zwykły render.', error);
+    return {
+      render(view: THREE.PerspectiveCamera) { gl.setRenderTarget(null); gl.render(scene, view); },
+      dispose() {},
+    };
+  }
+}
+
 export default function VisualizationCapture({ config, register }: { config: GarageConfig; register: (capture: VisualizationCaptureFn | null) => void }) {
   const { gl, scene, invalidate } = useThree();
   const configRef = useRef(config);
   useEffect(() => { configRef.current = config; }, [config]);
 
   useEffect(() => {
-    const capture: VisualizationCaptureFn = async (onProgress) => {
+    const capture: VisualizationCaptureFn = async ({ mode, signal, onProgress }) => {
       const current = configRef.current;
       const info = buildingInfo(current);
       const theme = (getComputedStyle(document.querySelector('.garage-configurator') || document.documentElement).getPropertyValue('--theme').trim()) || '#e30613';
       const lowPower = getThreePerformanceProfile().lowPower;
-      // Parametry testowe (tylko do sprawdzania działania): window.__vizTest = { width, budgetScale, fast }.
-      const test = (window as unknown as { __vizTest?: { width?: number; budgetScale?: number; realistic?: boolean } }).__vizTest;
+      // Parametry testowe (tylko do sprawdzania działania): window.__vizTest = { width, budgetScale }.
+      const test = (window as unknown as { __vizTest?: { width?: number; budgetScale?: number; envLevel?: number; exposure?: number; rawOutput?: boolean; samples?: number[] } }).__vizTest;
       const width = test?.width || (lowPower ? 1600 : 2000);
+      const context = gl.getContext();
+      const maxSize = Math.min(gl.capabilities.maxTextureSize, Number(context.getParameter(context.MAX_RENDERBUFFER_SIZE)) || gl.capabilities.maxTextureSize);
+      const supersample = Math.max(1, Math.min(lowPower ? 1.25 : 1.5, maxSize / width));
       const prevSize = gl.getSize(new THREE.Vector2());
       const prevRatio = gl.getPixelRatio();
       const fog = scene.fog as THREE.Fog | null;
       const prevFog = fog ? [fog.near, fog.far] : null;
-      const shots: VisualizationShot[] = [];
       const target = new THREE.Vector3((info.minX + info.maxX) / 2, info.ridgeH * 0.45, (info.backZ + info.frontZ + info.projection) / 2);
-      // Fotorealizm (path tracing) na komputerach; na słabszych urządzeniach szybkie ujęcia.
+      const results = new Map<ShotId, VisualizationShot>();
+      const photoMode = mode === 'photo';
+      const photoShots = photoMode ? SHOTS.filter(def => def.photo) : [];
+      let done = 0;
+      const check = () => { if (signal?.aborted) throw abortError(); };
+
+      // Ostrzejsze cienie słońca na czas zdjęć.
+      const shadowLights: { light: THREE.DirectionalLight; size: number }[] = [];
+      scene.traverse(object => {
+        const light = object as THREE.DirectionalLight;
+        if (light.isDirectionalLight && light.castShadow) shadowLights.push({ light, size: light.shadow.mapSize.x });
+      });
+      const setShadowSize = (size: (previous: number) => number) => shadowLights.forEach(({ light, size: previous }) => {
+        light.shadow.mapSize.set(size(previous), size(previous));
+        light.shadow.map?.dispose();
+        light.shadow.map = null as unknown as THREE.WebGLRenderTarget;
+        light.shadow.needsUpdate = true;
+      });
+
+      // Słońce w ujęciach „zdjęciowych”: jedna ściana w słońcu, druga w cieniu (jak na zdjęciu).
+      const sunLight = shadowLights.map(entry => entry.light).sort((a, b) => b.intensity - a.intensity)[0];
+      const sunHome = sunLight?.position.clone();
+      const aimSun = (direction?: V3) => {
+        if (!sunLight || !sunHome) return;
+        if (direction) sunLight.position.copy(sunLight.target.position).addScaledVector(new THREE.Vector3(...direction).normalize(), sunHome.distanceTo(sunLight.target.position));
+        else sunLight.position.copy(sunHome);
+        sunLight.updateMatrixWorld();
+      };
+
+      const cameraFor = (def: ShotDef, W: number, H: number, camera = new THREE.PerspectiveCamera()) => {
+        camera.fov = def.fov; camera.aspect = W / H; camera.near = 0.1; camera.far = 1500;
+        camera.clearViewOffset();
+        camera.updateProjectionMatrix();
+        if (def.photo) fitPhotoCamera(camera, new THREE.Vector3(...def.dir), target, info.corners, def.fill, W, H);
+        else fitCamera(camera, new THREE.Vector3(...def.dir).normalize(), target, info.corners, def.fill, new THREE.Vector3(...(def.up || [0, 1, 0])));
+        camera.updateProjectionMatrix();
+        return camera;
+      };
+      const store = (def: ShotDef, camera: THREE.PerspectiveCamera, W: number, H: number, photo = false) => {
+        const canvas = document.createElement('canvas');
+        canvas.width = W; canvas.height = H;
+        const ctx = canvas.getContext('2d')!;
+        ctx.imageSmoothingEnabled = true;
+        ctx.imageSmoothingQuality = 'high';
+        if (photo) ctx.filter = 'contrast(1.06) saturate(1.04)';
+        ctx.drawImage(gl.domElement, 0, 0, W, H);
+        ctx.filter = 'none';
+        if (photo) {
+          // Delikatne winietowanie obiektywu – jak na zdjęciu z aparatu.
+          const vignette = ctx.createRadialGradient(W / 2, H / 2, Math.min(W, H) * 0.45, W / 2, H / 2, Math.hypot(W, H) / 2);
+          vignette.addColorStop(0, 'rgba(0,0,0,0)');
+          vignette.addColorStop(1, 'rgba(0,0,0,0.22)');
+          ctx.fillStyle = vignette;
+          ctx.fillRect(0, 0, W, H);
+        }
+        annotate(ctx, camera, W, H, current, def.id, theme);
+        results.set(def.id, { id: def.id, title: def.title, image: canvas.toDataURL('image/jpeg', 0.9), width: W, height: H });
+      };
+
       let session: PathTraceSession | null = null;
       try {
         if (fog) { fog.near = 500; fog.far = 2000; }
-        // Path tracing wyłączony: na zwykłych komputerach biurowych trwał zbyt długo i blokował
-        // przeglądarkę. Zostaje tylko do testów (window.__vizTest = { realistic: true }).
-        if (test?.realistic) {
-          gl.setPixelRatio(1);
-          gl.setSize(width, Math.round(width / SHOTS[0].aspect), false);
-          try { session = await createPathTraceSession(gl, scene); }
-          catch (error) { console.warn('Path tracing niedostępny – szybkie ujęcia.', error); session = null; }
-        }
-        onProgress?.(0, SHOTS.length, Boolean(session));
-        for (let index = 0; index < SHOTS.length; index++) {
-          const def = SHOTS[index];
-          const W = width, H = Math.round(width / def.aspect);
-          gl.setPixelRatio(1);
-          gl.setSize(W, H, false);
-          const camera = session ? session.camera : new THREE.PerspectiveCamera(def.fov, W / H, 0.1, 1500);
-          camera.fov = def.fov; camera.aspect = W / H; camera.near = 0.1; camera.far = 1500;
-          camera.updateProjectionMatrix();
-          fitCamera(camera, new THREE.Vector3(...def.dir).normalize(), target, info.corners, def.fill, new THREE.Vector3(...(def.up || [0, 1, 0])));
-          camera.updateProjectionMatrix();
-          if (session) {
-            try {
-              await session.render(def.budget * (test?.budgetScale || 1), 600, fraction => onProgress?.(index + fraction, SHOTS.length, true));
-            } catch (error) {
-              console.warn('Błąd path tracingu – przełączam na szybkie ujęcia.', error);
-              session.dispose(); session = null;
-              gl.render(scene, camera);
-            }
-          } else {
-            gl.render(scene, camera);
+        onProgress?.(0, SHOTS.length, false);
+
+        // 1) Szybkie ujęcia (rzuty z wymiarami; w trybie szybkim także widoki „zdjęciowe”).
+        setShadowSize(previous => Math.max(previous, lowPower ? 2048 : 4096));
+        const raster = await createRasterRenderer(gl, scene);
+        try {
+          for (const def of SHOTS) {
+            if (photoShots.includes(def)) continue;
+            check();
+            const W = width, H = Math.round(width / def.aspect);
+            const RW = Math.round(W * supersample), RH = Math.round(H * supersample);
+            gl.setPixelRatio(1);
+            gl.setSize(RW, RH, false);
+            const camera = cameraFor(def, RW, RH);
+            aimSun(def.sun);
+            try { raster.render(camera, RW, RH); } finally { aimSun(); }
+            store(def, camera, W, H);
+            onProgress?.(++done, SHOTS.length, false);
+            await sleep(30);
           }
-          const canvas = document.createElement('canvas');
-          canvas.width = W; canvas.height = H;
-          const ctx = canvas.getContext('2d')!;
-          ctx.drawImage(gl.domElement, 0, 0, W, H);
-          annotate(ctx, camera, W, H, current, def.id, theme);
-          shots.push({ id: def.id, title: def.title, image: canvas.toDataURL('image/jpeg', 0.88), width: W, height: H });
-          onProgress?.(index + 1, SHOTS.length, Boolean(session));
-          if (!session) await new Promise(resolve => setTimeout(resolve, 30));
+        } finally {
+          raster.dispose();
+          setShadowSize(previous => previous);
+        }
+
+        // 2) Fotorealistyczne ujęcia (path tracing) – tylko w trybie „Fotorealistyczna”.
+        if (photoShots.length) {
+          check();
+          const photoWidth = test?.width || (lowPower ? 1400 : 1800);
+          gl.setPixelRatio(1);
+          gl.setSize(photoWidth, Math.round(photoWidth / photoShots[0].aspect), false);
+          try { session = await createPathTraceSession(gl, scene, { tiles: lowPower ? 4 : 3, signal, envLevel: test?.envLevel, exposure: test?.exposure, rawOutput: test?.rawOutput }); }
+          catch (error) { if ((error as Error).name === 'AbortError') throw error; console.warn('Path tracing niedostępny – szybkie ujęcia.', error); session = null; }
+          for (const def of photoShots) {
+            check();
+            const W = photoWidth, H = Math.round(photoWidth / def.aspect);
+            gl.setPixelRatio(1);
+            gl.setSize(W, H, false);
+            if (session) {
+              const camera = cameraFor(def, W, H, session.camera);
+              try {
+                const base = done;
+                const samples = await session.render({
+                  budgetMs: (lowPower ? 60000 : 45000) * (test?.budgetScale || 1),
+                  maxSamples: 160,
+                  signal,
+                  sun: def.sun ? new THREE.Vector3(...def.sun) : undefined,
+                  onProgress: fraction => onProgress?.(base + fraction, SHOTS.length, true),
+                });
+                if (test) (test.samples ||= []).push(samples);
+                store(def, camera, W, H, true);
+                onProgress?.(++done, SHOTS.length, true);
+                continue;
+              } catch (error) {
+                if ((error as Error).name === 'AbortError') throw error;
+                console.warn('Błąd path tracingu – przełączam na szybkie ujęcia.', error);
+                session.dispose(); session = null;
+              }
+            }
+            // Zapas: szybkie ujęcie, gdy path tracing nie działa na tym urządzeniu.
+            const raster = await createRasterRenderer(gl, scene);
+            try {
+              const RW = Math.round(W * supersample), RH = Math.round(H * supersample);
+              gl.setSize(RW, RH, false);
+              const camera = cameraFor(def, RW, RH);
+              raster.render(camera, RW, RH);
+              store(def, camera, W, H);
+            } finally { raster.dispose(); }
+            onProgress?.(++done, SHOTS.length, false);
+          }
         }
       } finally {
         session?.dispose();
         if (fog && prevFog) { fog.near = prevFog[0]; fog.far = prevFog[1]; }
+        gl.setRenderTarget(null);
         gl.setPixelRatio(prevRatio);
         gl.setSize(prevSize.x, prevSize.y, false);
         invalidate();
       }
-      return shots;
+      return SHOTS.map(def => results.get(def.id)).filter((shot): shot is VisualizationShot => Boolean(shot));
     };
     register(capture);
     return () => register(null);
