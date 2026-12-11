@@ -117,3 +117,41 @@ export function createOfferInWordPress(input: {
   });
 }
 
+
+/**
+ * Zapytanie o wycenę: konfigurator (w ramce) przekazuje dane do strony WordPress,
+ * a ta wysyła e-mail przez wp_mail (wtyczka: garage_quote_request). Bez dodatkowych kont i haseł.
+ * Poza WordPressem (np. podgląd na Vercelu) używamy zapasowego /api/quote.
+ */
+export async function sendQuoteRequest(input: { payload: string; config: string; pdf?: Blob; image?: Blob; storeUrl?: string }): Promise<{ ok: boolean; message?: string }> {
+  const targetOrigin = getTrustedParentOrigin(input.storeUrl);
+  if (targetOrigin && window.parent !== window) {
+    const requestId = crypto.randomUUID();
+    return new Promise(resolve => {
+      const timeout = window.setTimeout(() => {
+        window.removeEventListener('message', handle);
+        resolve({ ok: false, message: 'Serwer nie odpowiedział. Spróbuj ponownie za chwilę lub zadzwoń do nas.' });
+      }, 90_000);
+      const handle = (event: MessageEvent) => {
+        if (event.origin !== targetOrigin || event.source !== window.parent) return;
+        if (event.data?.action !== 'konfigurator_quote_result' || event.data?.requestId !== requestId) return;
+        window.clearTimeout(timeout);
+        window.removeEventListener('message', handle);
+        resolve({ ok: Boolean(event.data.ok), message: typeof event.data.message === 'string' ? event.data.message : undefined });
+      };
+      window.addEventListener('message', handle);
+      window.parent.postMessage({
+        action: 'konfigurator_quote_request', version: WORDPRESS_MESSAGE_VERSION, requestId,
+        payload: input.payload, config: input.config, pdf: input.pdf, image: input.image,
+      }, targetOrigin);
+    });
+  }
+  const form = new FormData();
+  form.append('payload', input.payload);
+  form.append('config', input.config);
+  if (input.pdf) form.append('pdf', input.pdf, 'wizualizacja.pdf');
+  if (input.image) form.append('image', input.image, 'podglad.jpg');
+  const response = await fetch('/api/quote', { method: 'POST', body: form });
+  const result = await response.json().catch(() => ({}));
+  return { ok: response.ok && Boolean(result.ok), message: result.message };
+}
