@@ -10,7 +10,8 @@ import { v4 as uuidv4 } from 'uuid';
 import dynamic from 'next/dynamic';
 import { Car, Columns2, DoorOpen, Eye, FileDown, Layers3, Share2, Sparkles, X } from 'lucide-react';
 import { CarFitBadge, CompareDialog, FoundationDialog, QuickStartCard, ShareDialog, VisualizationDialog, type SavedVariant, type VisualizationState } from '@/components/GarageExtras';
-import type { VisualizationCaptureFn } from '@/components/VisualizationCapture';
+import { getThreePerformanceProfile } from '@/lib/threePerformance';
+import type { VisualizationCaptureFn, VisualizationMode } from '@/components/VisualizationCapture';
 import type { CarType } from '@/lib/garagePresets';
 import { decodeShareConfig } from '@/lib/projectShare';
 import { calculateGaragePrice } from '@/lib/garagePricing';
@@ -307,11 +308,21 @@ export default function Home() {
     const link = document.createElement('a'); link.href = URL.createObjectURL(blob); link.download = name; link.click();
     window.setTimeout(() => URL.revokeObjectURL(link.href), 10_000);
   };
-  const prepareVisualization = async () => {
+  const visualizationAbort = useRef<AbortController | null>(null);
+  const lastVisualizationMode = useRef<VisualizationMode>('fast');
+  const openVisualization = () => {
     if (visualization && (visualization.status === 'working' || visualization.status === 'pdf')) return;
+    setVisualization({ status: 'choose', done: 0, total: 7, shots: [] });
+  };
+  const cancelVisualization = () => { visualizationAbort.current?.abort(); };
+  const prepareVisualization = async (mode: VisualizationMode) => {
+    if (visualization && (visualization.status === 'working' || visualization.status === 'pdf')) return;
+    lastVisualizationMode.current = mode;
     const sleep = (ms: number) => new Promise(resolve => setTimeout(resolve, ms));
     const settle = gatesOpen || Boolean(carType);
-    setVisualization({ status: 'working', done: 0, total: 7, shots: [] });
+    const abort = new AbortController();
+    visualizationAbort.current = abort;
+    setVisualization({ status: 'working', mode, done: 0, total: 7, shots: [] });
     setCapturingVisualization(true);
     try {
       // Scena przełącza się na „czysty” widok 3D (bramy zamknięte, bez auta i nakładek).
@@ -320,22 +331,30 @@ export default function Home() {
       await sleep(settle ? 1500 : 450);
       const capture = visualizationCapture.current;
       if (!capture) throw new Error('Scena 3D nie jest gotowa.');
-      const shots = await capture((done, total, realistic) => setVisualization(current => current && { ...current, done, total, realistic }));
+      const shots = await capture({
+        mode,
+        signal: abort.signal,
+        onProgress: (done, total, realistic) => setVisualization(current => current && current.status === 'working' ? { ...current, done, total, realistic } : current),
+      });
       setCapturingVisualization(false);
       setVisualization(current => current && { ...current, status: 'pdf' });
       const { generateVisualizationPdf } = await import('@/lib/offerPdf');
       const colorLabel = (id?: string) => appData?.colors?.find((color: { id: string; label?: string }) => color.id === id)?.label || id || '—';
       const blob = await generateVisualizationPdf(config, shots, { brand: pdfBrand(), colorLabel });
-      setVisualization({ status: 'done', done: shots.length, total: shots.length, shots, blob });
+      setVisualization({ status: 'done', mode, done: shots.length, total: shots.length, shots, blob });
     } catch (error) {
-      console.error(error);
-      setVisualization({ status: 'error', done: 0, total: 7, shots: [] });
+      if ((error as Error)?.name === 'AbortError') setVisualization(null);
+      else {
+        console.error(error);
+        setVisualization({ status: 'error', mode, done: 0, total: 7, shots: [] });
+      }
     } finally {
+      if (visualizationAbort.current === abort) visualizationAbort.current = null;
       setCapturingVisualization(false);
     }
   };
   const garageTools: ViewerTool[] = [
-    { id: 'visualization', label: 'Przygotuj wizualizację', icon: <Sparkles size={15} />, primary: true, accent: true, onClick: prepareVisualization },
+    { id: 'visualization', label: 'Przygotuj wizualizację', icon: <Sparkles size={15} />, primary: true, accent: true, onClick: openVisualization },
     { id: 'car', label: carType ? `Auto: ${carType === 'sedan' ? 'osobowe' : 'SUV'}` : 'Pokaż auto', icon: <Car size={15} />, active: Boolean(carType), primary: true, only3d: true,
       onClick: () => setCarType(type => type === null ? 'sedan' : type === 'sedan' ? 'suv' : null) },
     { id: 'gates', label: gatesOpen ? 'Zamknij bramy' : 'Otwórz bramy', icon: <DoorOpen size={15} />, active: gatesOpen, only3d: true,
@@ -458,7 +477,7 @@ export default function Home() {
               <>
               {isOfferMode && activeOfferProduct === 'garage' && !isReadOnly && projectKey && <ProjectToolbar config={config} storageKey={projectKey} onLoad={next=>{setGarageConfig(next);setActiveDimId(null);setSelectedWall('front');}} onReset={resetProject} draftError={draftError} />}
 
-              <QuickStartCard config={config} isReadOnly={isReadOnly} onFoundation={() => setFoundationOpen(true)} onVisualize={prepareVisualization} setConfig={next => { setGarageConfig(next); setActiveGarage(0); setSelectedWall('front'); setActiveDimId(null); }} />
+              <QuickStartCard config={config} isReadOnly={isReadOnly} onFoundation={() => setFoundationOpen(true)} onVisualize={openVisualization} setConfig={next => { setGarageConfig(next); setActiveGarage(0); setSelectedWall('front'); setActiveDimId(null); }} />
 
               <ConfigPanel key={editSecond ? 'second' : 'first'}
                 assemblyControls={(appData?.features?.twoGarages !== false || config.assembly) && (config.hasCarport || config.assembly) && <AssemblyPanel config={config} setConfig={setGarageConfig} activeGarage={editSecond ? 1 : 0} onSelect={index => {setActiveGarage(index);setActiveDimId(null);setSelectedWall('front');}} enabled={appData?.features?.twoGarages !== false} isReadOnly={isReadOnly} />}
@@ -493,7 +512,8 @@ export default function Home() {
           )}
         </div>
       </main>
-      {visualization && <VisualizationDialog state={visualization} onClose={() => setVisualization(null)} onRetry={prepareVisualization}
+      {visualization && <VisualizationDialog state={visualization} onClose={() => setVisualization(null)} onRetry={() => prepareVisualization(lastVisualizationMode.current)}
+        onChoose={prepareVisualization} onCancel={cancelVisualization} lowPower={getThreePerformanceProfile().lowPower}
         onDownload={() => visualization.blob && downloadBlob(visualization.blob, 'wizualizacja-garazu.pdf')} />}
       {foundationOpen && <FoundationDialog config={config} onClose={() => setFoundationOpen(false)} />}
       {shareOpen && <ShareDialog config={config} pageUrl={storeUrl || appData?.storeUrl || (typeof window !== 'undefined' ? window.location.href : '')} productType={activeProductType || 'garage'} onClose={() => setShareOpen(false)} />}

@@ -181,7 +181,8 @@ function SceneGround({ config }: { config: GarageConfig }) {
 
   return (
     <group>
-      <mesh rotation={[-Math.PI / 2, 0, 0]} receiveShadow position={[0, -0.035, 0]}>
+      {/* ptBrightness: w renderze fotorealistycznym trawa nie dostaje rozjaśnienia z „pomocniczych” świateł podglądu. */}
+      <mesh rotation={[-Math.PI / 2, 0, 0]} receiveShadow position={[0, -0.035, 0]} userData={{ ptBrightness: 1.35 }}>
         <planeGeometry args={[groundSize, groundSize]} />
         <meshStandardMaterial map={grass} aoMap={grassVariation} aoMapIntensity={1} color="#8c977a" roughness={0.98} metalness={0} />
       </mesh>
@@ -311,7 +312,7 @@ export default function CanvasArea({ config, activeGarage = 0, cameraOverview = 
       <ambientLight intensity={plan ? 0.45 : 0.03} />
       <hemisphereLight args={['#dfe9f3', '#6f6a58', plan ? 0.9 : 0.42]} />
       <directionalLight position={[shadowExtent * 0.75, shadowExtent * 1.5, shadowExtent * 1.05]} intensity={plan ? 1.2 : 2.7} color="#ffeed6" castShadow={!plan} shadow-mapSize-width={renderProfile.shadowMapSize} shadow-mapSize-height={renderProfile.shadowMapSize} shadow-bias={-0.00015} shadow-normalBias={0.015} shadow-camera-near={0.5} shadow-camera-far={shadowExtent * 5} shadow-camera-left={-shadowExtent} shadow-camera-right={shadowExtent} shadow-camera-top={shadowExtent} shadow-camera-bottom={-shadowExtent} />
-      <directionalLight position={[-8, 6, -6]} intensity={0.35} color="#cfe0f2" />
+      <directionalLight position={[-8, 6, -6]} intensity={0.35} color="#cfe0f2" userData={{ rasterOnly: true }} />
 
       <Suspense fallback={null}>
         <LightweightEnvironment intensity={plan ? 0.9 : 0.65} />

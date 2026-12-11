@@ -3,7 +3,7 @@
 import { useEffect, useMemo, useState, type CSSProperties, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import { v4 as uuidv4 } from 'uuid';
-import { Check, Copy, Download, Info, Layers3, LayoutTemplate, Link2, RotateCcw, Share2, Sparkles, X } from 'lucide-react';
+import { Camera, Check, Copy, Download, Info, Layers3, LayoutTemplate, Link2, RotateCcw, Share2, Sparkles, X, Zap } from 'lucide-react';
 import type { GarageConfig } from '@/types';
 import { CAR_SPECS, GARAGE_PRESETS, getCarFit, getGarageFacts, type CarType, type FitLevel } from '@/lib/garagePresets';
 import { buildShareUrl, encodeShareConfig } from '@/lib/projectShare';
@@ -344,7 +344,8 @@ export function FoundationDialog({ config, onClose }: { config: GarageConfig; on
 /* ------------------------------------------------------------------ */
 
 export interface VisualizationState {
-  status: 'working' | 'pdf' | 'done' | 'error';
+  status: 'choose' | 'working' | 'pdf' | 'done' | 'error';
+  mode?: 'fast' | 'photo';
   realistic?: boolean;
   done: number;
   total: number;
@@ -352,17 +353,37 @@ export interface VisualizationState {
   blob?: Blob;
 }
 
-export function VisualizationDialog({ state, onClose, onDownload, onRetry }: { state: VisualizationState; onClose: () => void; onDownload: () => void; onRetry: () => void }) {
+export function VisualizationDialog({ state, onClose, onDownload, onRetry, onChoose, onCancel, lowPower = false }: {
+  state: VisualizationState; onClose: () => void; onDownload: () => void; onRetry: () => void;
+  onChoose: (mode: 'fast' | 'photo') => void; onCancel: () => void; lowPower?: boolean;
+}) {
   const busy = state.status === 'working' || state.status === 'pdf';
   const percent = state.status === 'pdf' ? 100 : Math.round(state.done / Math.max(1, state.total) * 100);
+  const photo = state.mode === 'photo';
+  const option = 'flex w-full items-start gap-3 rounded-2xl border-2 p-4 text-left transition-colors';
   return <Dialog title="Wizualizacja garażu" onClose={busy ? () => undefined : onClose} wide>
+    {state.status === 'choose' && <div className="space-y-3">
+      <p className="text-sm text-zinc-600">Dokument PDF z widokami z każdej strony, widokiem z góry i rzutami z wymiarami. Wybierz jakość widoków:</p>
+      <button type="button" onClick={() => onChoose('fast')} className={`${option} border-zinc-200 hover:border-[var(--theme)]`}>
+        <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-zinc-100 text-zinc-700"><Zap size={20} /></span>
+        <span><span className="block text-sm font-black text-zinc-900">Szybka <span className="font-semibold text-zinc-500">· kilka sekund</span></span>
+          <span className="block text-[12px] text-zinc-600">Wyraźne widoki z cieniami – dobre do szybkiego pokazania projektu. Działa na każdym urządzeniu.</span></span>
+      </button>
+      <button type="button" onClick={() => onChoose('photo')} className={`${option} border-[var(--theme)] bg-[color-mix(in_srgb,var(--theme)_6%,white)] hover:brightness-[0.98]`}>
+        <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-[var(--theme)] text-white"><Camera size={20} /></span>
+        <span><span className="block text-sm font-black text-zinc-900">Fotorealistyczna <span className="font-semibold text-zinc-500">· ok. {lowPower ? '2–3 minut' : '1–2 minut'}</span></span>
+          <span className="block text-[12px] text-zinc-600">Dwa widoki jak zdjęcie z aparatu: światło liczone fizycznie, prawdziwe cienie i odbicia. Komputer pozostaje używalny, a render można przerwać.</span>
+          {lowPower && <span className="mt-1 block text-[11px] font-semibold text-amber-700">Na tym urządzeniu może to potrwać dłużej – najlepiej użyć komputera.</span>}</span>
+      </button>
+    </div>}
     {busy && <div className="py-4">
       <div className="mb-3 flex items-center gap-3">
         <div className="h-7 w-7 shrink-0 animate-spin rounded-full border-[3px] border-[var(--theme)] border-t-transparent" />
         <p className="text-sm font-bold text-zinc-800">{state.status === 'pdf' ? 'Składam dokument PDF z rzutami i wymiarami…' : state.realistic ? `Renderuję fotorealistycznie: ujęcie ${Math.min(state.total, Math.floor(state.done) + 1)} z ${state.total}` : `Renderuję ujęcia: ${Math.floor(state.done)} z ${state.total}`}</p>
       </div>
       <div className="h-2 overflow-hidden rounded-full bg-zinc-100"><div className="h-full rounded-full bg-[var(--theme)] transition-all duration-300" style={{ width: `${percent}%` }} /></div>
-      <p className="mt-3 text-xs text-zinc-500">{state.realistic ? 'Światło liczone fizycznie (jak w programach do wizualizacji): niebo, słońce, miękkie cienie i odbicia. To potrwa około minuty – nie zamykaj strony.' : 'Przygotowuję widoki z każdej strony, z góry i rzuty techniczne. To potrwa kilka sekund – nie zamykaj strony.'}</p>
+      <p className="mt-3 text-xs text-zinc-500">{photo ? 'Światło liczone fizycznie (jak w programach do wizualizacji): niebo, słońce, cienie i odbicia. Pierwsze użycie trwa trochę dłużej – przeglądarka przygotowuje silnik. Nie zamykaj strony.' : 'Przygotowuję widoki z każdej strony, z góry i rzuty techniczne. To potrwa kilka sekund – nie zamykaj strony.'}</p>
+      {state.status === 'working' && <button type="button" onClick={onCancel} className="mt-4 w-full rounded-xl border border-zinc-300 py-2.5 text-sm font-bold text-zinc-800 hover:bg-zinc-50">Przerwij</button>}
     </div>}
     {state.status === 'error' && <div className="space-y-4">
       <p className="rounded-xl bg-red-50 p-3 text-sm font-semibold text-red-700">Nie udało się przygotować wizualizacji. Spróbuj ponownie – jeśli problem się powtórzy, odśwież stronę.</p>
