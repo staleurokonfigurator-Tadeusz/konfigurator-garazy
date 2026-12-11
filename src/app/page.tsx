@@ -9,12 +9,16 @@ import TrashConfigPanel from '@/components/TrashConfigPanel';
 import { v4 as uuidv4 } from 'uuid';
 import dynamic from 'next/dynamic';
 import { Car, Columns2, DoorOpen, Eye, FileDown, Layers3, Share2, Sparkles, X } from 'lucide-react';
-import { CarFitBadge, CompareDialog, FoundationDialog, QuickStartCard, ShareDialog, VisualizationDialog, type SavedVariant, type VisualizationState } from '@/components/GarageExtras';
+import { CarFitBadge, CompareDialog, EMPTY_QUOTE_DRAFT, FoundationDialog, QuickStartCard, QuoteDialog, ShareDialog, VisualizationDialog, type QuoteDraft, type QuoteState, type SavedVariant, type VisualizationState } from '@/components/GarageExtras';
+import { customerRows, quoteSpecRows, type QuoteCustomer } from '@/lib/quoteSummary';
+import { buildShareUrl, encodeShareConfig } from '@/lib/projectShare';
 import { getThreePerformanceProfile } from '@/lib/threePerformance';
 import type { VisualizationCaptureFn, VisualizationMode } from '@/components/VisualizationCapture';
 import type { CarType } from '@/lib/garagePresets';
 import { decodeShareConfig } from '@/lib/projectShare';
 import { calculateGaragePrice } from '@/lib/garagePricing';
+import { pricesVisible } from '@/lib/priceVisibility';
+import { withBuiltInColors } from '@/lib/woodTextures';
 import type { ViewerTool } from '@/components/ViewerKit';
 import Script from 'next/script';
 import AssemblyPanel from '@/components/AssemblyPanel';
@@ -123,6 +127,8 @@ export default function Home() {
   const [foundationOpen, setFoundationOpen] = useState(false);
   // Wizualizacja: realistyczne ujęcia z każdej strony + rzuty w jednym PDF.
   const [visualization, setVisualization] = useState<VisualizationState | null>(null);
+  const [quote, setQuote] = useState<QuoteState | null>(null);
+  const [quoteDraft, setQuoteDraft] = useState<QuoteDraft>(EMPTY_QUOTE_DRAFT);
   const [capturingVisualization, setCapturingVisualization] = useState(false);
   const visualizationCapture = useRef<VisualizationCaptureFn | null>(null);
   const registerVisualization = useCallback((capture: VisualizationCaptureFn | null) => { visualizationCapture.current = capture; }, []);
@@ -154,6 +160,8 @@ export default function Home() {
       try { payload = JSON.parse(decodeURIComponent(escape(window.atob(decodeURIComponent(initDataRaw))))); }
       catch { /* Use standalone defaults if embed data is invalid. */ }
     }
+    // Kolory wbudowane w aplikację (np. Winchester jasny), jeśli WordPress ich jeszcze nie ma.
+    payload = { ...payload, colors: withBuiltInColors(payload.colors || []) } as typeof payload;
     setAppData(payload);
     const initial = applyDefaultRal9006({ ...INITIAL_CONFIG,
       width: payload.baseConfig.w, length: payload.baseConfig.l, height: payload.baseConfig.h,
@@ -289,6 +297,68 @@ export default function Home() {
   const snapshotCanvas = () => {
     try { return (document.querySelector('main canvas') as HTMLCanvasElement | null)?.toDataURL('image/jpeg', 0.72) || ''; }
     catch { return ''; }
+  };
+  /* Zapytanie o wycenę: formularz → wizualizacja PDF (ujęcia, wymiary, rzuty, specyfikacja) → e-mail. */
+  const openQuote = () => setQuote(current => current?.status === 'sending' ? current : { status: 'form' });
+  const sendQuote = async () => {
+    if (quote?.status === 'sending') return;
+    const productType = activeProductType || 'garage';
+    const sleep = (ms: number) => new Promise(resolve => setTimeout(resolve, ms));
+    const colorLabel = (id?: string) => appData?.colors?.find((color: { id: string; label?: string }) => color.id === id)?.label || id || '—';
+    const customer: QuoteCustomer = {
+      name: quoteDraft.name.trim(), phone: quoteDraft.phone.trim(), email: quoteDraft.email.trim(),
+      street: quoteDraft.street.trim(), postalCode: quoteDraft.postalCode.trim(), city: quoteDraft.city.trim(), notes: quoteDraft.notes.trim(),
+    };
+    const quoteConfig = productType === 'trash' ? { ...config, productType: 'trash' as const } : config;
+    const spec = quoteSpecRows(quoteConfig, colorLabel, appData?.addons || []);
+    setQuote({ status: 'sending', step: 'Przygotowuję wizualizację…', progress: 0.03 });
+    try {
+      const form = new FormData();
+      if (productType === 'garage') {
+        const settle = gatesOpen || Boolean(carType);
+        setCapturingVisualization(true);
+        const started = Date.now();
+        while (!visualizationCapture.current && Date.now() - started < 5000) await sleep(100);
+        await sleep(settle ? 1500 : 450);
+        const capture = visualizationCapture.current;
+        if (!capture) throw new Error('Scena 3D nie jest gotowa.');
+        const shots = await capture({
+          mode: 'fast', width: 1400,
+          onProgress: (done, total) => setQuote(current => current && current.status === 'sending' ? { ...current, step: `Przygotowuję wizualizację: ujęcie ${Math.min(total, Math.floor(done) + 1)} z ${total}`, progress: 0.05 + 0.6 * done / Math.max(1, total) } : current),
+        });
+        setCapturingVisualization(false);
+        setQuote({ status: 'sending', step: 'Składam dokument PDF z wymiarami i rzutami…', progress: 0.72 });
+        const { generateVisualizationPdf } = await import('@/lib/offerPdf');
+        const pdf = await generateVisualizationPdf(config, shots, { brand: pdfBrand(), colorLabel, download: false, quote: { customer: customerRows(customer), spec } });
+        form.append('pdf', pdf, 'wizualizacja.pdf');
+      } else {
+        const image = snapshotCanvas();
+        if (image) form.append('image', await (await fetch(image)).blob(), 'podglad.jpg');
+      }
+      setQuote({ status: 'sending', step: 'Wysyłam zapytanie…', progress: 0.88 });
+      let shareUrl = '';
+      try {
+        const pageUrl = storeUrl || appData?.storeUrl || window.location.href;
+        shareUrl = buildShareUrl(pageUrl, productType, await encodeShareConfig(quoteConfig));
+      } catch { shareUrl = ''; }
+      const productName = productType === 'carport' ? 'wiata' : productType === 'pergola' ? 'pergola' : productType === 'trash' ? 'wiata śmietnikowa' : 'garaż';
+      form.append('payload', JSON.stringify({
+        customer, spec, product: productName, shareUrl, website: quoteDraft.website,
+        summary: `${productName} ${quoteConfig.width} × ${quoteConfig.length} cm, wysokość ${quoteConfig.height} cm`,
+        estimatedPrice: productType === 'garage' ? calculateGaragePrice(config, appData || {}) : undefined,
+      }));
+      form.append('config', JSON.stringify(quoteConfig));
+      const response = await fetch('/api/quote', { method: 'POST', body: form });
+      const result = await response.json().catch(() => ({}));
+      if (!response.ok || !result.ok) throw new Error(result.message || 'Nie udało się wysłać zapytania.');
+      setQuote({ status: 'done' });
+      setQuoteDraft(EMPTY_QUOTE_DRAFT);
+    } catch (error) {
+      console.error(error);
+      setQuote({ status: 'error', message: error instanceof Error && error.message !== 'Scena 3D nie jest gotowa.' ? error.message : 'Nie udało się przygotować zapytania. Spróbuj ponownie.' });
+    } finally {
+      setCapturingVisualization(false);
+    }
   };
   const snapshotVariant = (): SavedVariant => ({ config, image: snapshotCanvas(), price: calculateGaragePrice(config, appData || {}), savedAt: Date.now() });
   const openCompare = () => { setCurrentVariant(snapshotVariant()); setCompareOpen(true); };
@@ -468,11 +538,11 @@ export default function Home() {
 
           <div className="flex-1 min-h-0 overflow-y-auto overscroll-contain p-3 md:p-6 custom-scrollbar scroll-smooth" onScroll={handleScroll}>
             {activeProductType === 'carport' ? (
-              <CarportConfigPanel config={config} setConfig={setConfig} appData={appData} />
+              <CarportConfigPanel config={config} setConfig={setConfig} appData={appData} onRequestQuote={openQuote} />
             ) : activeProductType === 'pergola' ? (
-              <PergolaConfigPanel config={config} setConfig={setConfig} appData={appData} />
+              <PergolaConfigPanel config={config} setConfig={setConfig} appData={appData} onRequestQuote={openQuote} />
             ) : activeProductType === 'trash' ? (
-              <TrashConfigPanel config={config} setConfig={setConfig} selectedWall={selectedWall} setSelectedWall={setSelectedWall} appData={appData} isOfferMode={isOfferMode} storeUrl={storeUrl || appData?.storeUrl} requestARExport={requestOfferARExport} onCaptureViewsChange={setIsCapturingOfferViews} activeDimId={activeDimId} setActiveDimId={setActiveDimId} />
+              <TrashConfigPanel config={config} setConfig={setConfig} selectedWall={selectedWall} setSelectedWall={setSelectedWall} appData={appData} isOfferMode={isOfferMode} storeUrl={storeUrl || appData?.storeUrl} requestARExport={requestOfferARExport} onCaptureViewsChange={setIsCapturingOfferViews} activeDimId={activeDimId} setActiveDimId={setActiveDimId} onRequestQuote={openQuote} />
             ) : (
               <>
               {isOfferMode && activeOfferProduct === 'garage' && !isReadOnly && projectKey && <ProjectToolbar config={config} storageKey={projectKey} onLoad={next=>{setGarageConfig(next);setActiveDimId(null);setSelectedWall('front');}} onReset={resetProject} draftError={draftError} />}
@@ -498,6 +568,7 @@ export default function Home() {
                 requestARExport={requestOfferARExport}
                 activeDimId={activeDimId} 
                 setActiveDimId={setActiveDimId}
+                onRequestQuote={openQuote}
               />
               </>
             )}
@@ -512,12 +583,13 @@ export default function Home() {
           )}
         </div>
       </main>
+      {quote && <QuoteDialog state={quote} draft={quoteDraft} setDraft={setQuoteDraft} onSubmit={sendQuote} onClose={() => setQuote(null)} />}
       {visualization && <VisualizationDialog state={visualization} onClose={() => setVisualization(null)} onRetry={() => prepareVisualization(lastVisualizationMode.current)}
         onChoose={prepareVisualization} onCancel={cancelVisualization} lowPower={getThreePerformanceProfile().lowPower}
         onDownload={() => visualization.blob && downloadBlob(visualization.blob, 'wizualizacja-garazu.pdf')} />}
       {foundationOpen && <FoundationDialog config={config} onClose={() => setFoundationOpen(false)} />}
       {shareOpen && <ShareDialog config={config} pageUrl={storeUrl || appData?.storeUrl || (typeof window !== 'undefined' ? window.location.href : '')} productType={activeProductType || 'garage'} onClose={() => setShareOpen(false)} />}
-      {compareOpen && currentVariant && <CompareDialog variant={variantA} current={currentVariant} colors={appData?.colors || []}
+      {compareOpen && currentVariant && <CompareDialog variant={variantA} current={currentVariant} colors={appData?.colors || []} showPrices={pricesVisible(appData, isOfferMode)}
         onClose={() => setCompareOpen(false)}
         onSave={() => { setVariantA(snapshotVariant()); setCompareOpen(false); }}
         onRestore={() => { if (variantA) setGarageConfig(variantA.config); setCompareOpen(false); }} />}
