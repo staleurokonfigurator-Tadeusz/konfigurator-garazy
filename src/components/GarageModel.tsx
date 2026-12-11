@@ -10,7 +10,7 @@ import { useFrame, useThree } from '@react-three/fiber';
 import { useTexture } from '@react-three/drei';
 import { getFrontCanopy, sharedRoofHeightAt, type SharedRoofProfile } from '@/lib/garageAssembly';
 import PirPanelJoints from './PirPanelJoints';
-import { getCarportSides, getCarportSettings, getCarportLayout, type CarportSide } from '@/lib/garageExtras';
+import { getCarportSides, getCarportSettings, getCarportLayout, getCarportSlatColorIds, getCarportSlatCount, getGateColor, isCarportInsertSlat, type CarportSide } from '@/lib/garageExtras';
 import { isPirGarage } from '@/lib/garageMaterial';
 import { getSheetAppearance } from '@/lib/surfaceAppearance';
 import { createSheetProfileMaps, fitSheetProfileMaps, sheetReliefStrength, type SheetProfileMaps } from '@/lib/sheetProfileTextures';
@@ -183,7 +183,8 @@ function SectionalGate({ el, woodColor, woodNormal, woodColorHoriz, woodNormalHo
     }
   });
 
-  const { hex: gateHex, isWood, textureUrl } = resolveColor(config?.gateColor, colors);
+  const gateColorId = getGateColor(config, el);
+  const { hex: gateHex, isWood, textureUrl } = resolveColor(gateColorId, colors);
   const gateProfile = ((el.profile || config?.gateProfile) || 'pionowe-t7') as SheetProfile;
   const isHorizontal = gateProfile.startsWith('poziome');
   const baseWoodColor = textureUrl && loadedTextures[textureUrl] ? loadedTextures[textureUrl] : woodColor;
@@ -198,7 +199,7 @@ function SectionalGate({ el, woodColor, woodNormal, woodColorHoriz, woodNormalHo
         <group key={i} position={[0, i * panelH + panelH / 2, 0]}>
           <mesh castShadow receiveShadow>
             <boxGeometry args={[elW - 0.02, panelH - 0.005, thick]} />
-            <meshStandardMaterial key={`sectional-${config.gateColor}-${gateProfile}`} map={panelColorMap} normalMap={profileMap.normal} aoMap={profileMap.ao} {...sheetReliefStrength(isWood)} color={isWood ? '#ffffff' : gateHex} {...getColorAppearance(isWood, config.gateColor, colors)} />
+            <meshStandardMaterial key={`sectional-${gateColorId}-${gateProfile}`} map={panelColorMap} normalMap={profileMap.normal} aoMap={profileMap.ao} {...sheetReliefStrength(isWood)} color={isWood ? '#ffffff' : gateHex} {...getColorAppearance(isWood, gateColorId, colors)} />
           </mesh>
           {/* Szczelina między panelami bramy segmentowej. */}
           <mesh position={[0, panelH / 2 - 0.002, thick / 2 + 0.001]}><boxGeometry args={[elW - 0.03, 0.006, 0.004]} /><meshStandardMaterial color="#1c1c1c" roughness={0.9} /></mesh>
@@ -225,7 +226,8 @@ function AnimatedGate({ el, woodColor, woodNormal, woodColorHoriz, woodNormalHor
 
   if (el.gateType === 'sectional') return <SectionalGate el={el} woodColor={woodColor} woodNormal={woodNormal} woodColorHoriz={woodColorHoriz} woodNormalHoriz={woodNormalHoriz} profileTextures={profileTextures} config={config} colors={colors} loadedTextures={loadedTextures} />;
 
-  const { hex: gateHex, isWood, textureUrl } = resolveColor(config?.gateColor, colors);
+  const gateColorId = getGateColor(config, el);
+  const { hex: gateHex, isWood, textureUrl } = resolveColor(gateColorId, colors);
   const gateProfile = ((el.profile || config?.gateProfile) || 'pionowe-t7') as SheetProfile;
   const isHorizontal = gateProfile.startsWith('poziome');
   const baseWoodColor = textureUrl && loadedTextures[textureUrl] ? loadedTextures[textureUrl] : woodColor;
@@ -234,7 +236,7 @@ function AnimatedGate({ el, woodColor, woodNormal, woodColorHoriz, woodNormalHor
   const profileMap = profileTextures.fit(gateProfile, el.gateType === 'swing' ? elW / 2 : elW, elH);
   const leafColorMap = profileTextures.fitDecor(activeColorMap, el.gateType === 'swing' ? elW / 2 : elW, elH);
 
-  const gateMatComponent = <meshStandardMaterial key={`gate-${config.gateColor}-${gateProfile}`} map={leafColorMap} normalMap={profileMap.normal} aoMap={profileMap.ao} {...sheetReliefStrength(isWood)} color={isWood ? '#ffffff' : gateHex} {...getColorAppearance(isWood, config.gateColor, colors)} />;
+  const gateMatComponent = <meshStandardMaterial key={`gate-${gateColorId}-${gateProfile}`} map={leafColorMap} normalMap={profileMap.normal} aoMap={profileMap.ao} {...sheetReliefStrength(isWood)} color={isWood ? '#ffffff' : gateHex} {...getColorAppearance(isWood, gateColorId, colors)} />;
   const isLeftHinged = el.hingeSide === 'left';
   const handleXOffset = isLeftHinged ? (elW / 2 - 0.1) : -(elW / 2 - 0.1);
 
@@ -294,6 +296,8 @@ export default function GarageModel({ config, colors = [], roofOnly = false, hid
   ]);
   const [loadedTextures, setLoadedTextures] = useState<Record<string, THREE.Texture>>({});
 
+  // Własne kolory bram i lameli – odświeżenie materiałów po ich zmianie.
+  const extraColorKey = JSON.stringify([(config.elements || []).map(el => el.color || ''), getCarportSlatColorIds(config)]);
   useEffect(() => {
     const urlsToLoad = Array.from(new Set([
       resolveColor(config.wallColor, colors).textureUrl,
@@ -308,6 +312,8 @@ export default function GarageModel({ config, colors = [], roofOnly = false, hid
       resolveColor(getCarportSettings(config,'left').postColor, colors).textureUrl,
       resolveColor(getCarportSettings(config,'right').postColor, colors).textureUrl,
       resolveColor(config.carportInsertColor || config.gateColor, colors).textureUrl,
+      ...(config.elements || []).filter(el => el.type === 'gate' && el.color).map(el => resolveColor(el.color, colors).textureUrl),
+      ...getCarportSlatColorIds(config).map(id => resolveColor(id, colors).textureUrl),
     ].filter(url => url !== '' && !LOCAL_WOOD_TEXTURES.has(url))));
 
     const loader = new THREE.TextureLoader();
@@ -401,7 +407,7 @@ export default function GarageModel({ config, colors = [], roofOnly = false, hid
       });
     });
     invalidate();
-  }, [config.wallColor, config.roofColor, config.gateColor, config.doorColor, config.windowColor, config.cornerFlashingColor, config.roofFlashingColor, config.gutterColor, config.carportBaseColor, config.carportInsertColor, config.carportLeft?.postColor, config.carportRight?.postColor, materialTextures, colors, invalidate]);
+  }, [config.wallColor, config.roofColor, config.gateColor, config.doorColor, config.windowColor, config.cornerFlashingColor, config.roofFlashingColor, config.gutterColor, config.carportBaseColor, config.carportInsertColor, config.carportLeft?.postColor, config.carportRight?.postColor, extraColorKey, materialTextures, colors, invalidate]);
 
   useEffect(() => () => {
     woodColor.dispose();
@@ -578,7 +584,7 @@ export default function GarageModel({ config, colors = [], roofOnly = false, hid
           const elW = (el.width || 0) * 0.01; const elH = (el.height || 0) * 0.01; const elY = (el.y || 0) * 0.01;
           let xPos = (el.x || 0) * 0.01;
           if (isSide) xPos = isLeftWall ? ((l - 2*t) / 2 - (el.x || 0) * 0.01) : ((l - 2*t) / 2 + (el.x || 0) * 0.01);
-          const colorId = el.type === 'gate' ? config.gateColor : el.type === 'door' ? config.doorColor : config.windowColor;
+          const colorId = el.type === 'gate' ? getGateColor(config, el) : el.type === 'door' ? config.doorColor : config.windowColor;
           return renderOpeningFrame(el.id, colorId, xPos, elY, elW, elH, el.type !== 'gate' && el.type !== 'door');
         })}
         {(config.elements || []).filter(e => e.wall === wall).map((el) => {
@@ -817,6 +823,21 @@ export default function GarageModel({ config, colors = [], roofOnly = false, hid
     carportBaseMaterials.left.dispose(); carportBaseMaterials.right.dispose(); carportInsertMaterial.dispose();
   }, [carportBaseMaterials, carportInsertMaterial]);
 
+  // Materiały lameli w kolorach wybranych osobno (jak wstawka: poziome usłojenie dla drewna).
+  const slatColorKey = JSON.stringify(Array.from(new Set(getCarportSlatColorIds(config))).sort());
+  const slatMaterials = useMemo(() => {
+    const palette = JSON.parse(carportPaletteKey);
+    const map = new Map<string, THREE.MeshStandardMaterial>();
+    (JSON.parse(slatColorKey) as string[]).forEach(colorId => {
+      const result = resolveColor(colorId, palette);
+      const texture = result.isWood ? (materialTextures[result.textureUrl + '_horiz'] || woodColorHoriz) : null;
+      map.set(colorId, new THREE.MeshStandardMaterial({ color: result.isWood ? '#ffffff' : result.hex, ...getColorAppearance(result.isWood, colorId, palette),
+        ...(texture ? { map: texture, normalMap: woodNormalHoriz, normalScale: new THREE.Vector2(0.14, 0.14) } : {}) }));
+    });
+    return map;
+  }, [slatColorKey, carportPaletteKey, materialTextures, woodColorHoriz, woodNormalHoriz]);
+  useEffect(() => () => { slatMaterials.forEach(material => material.dispose()); }, [slatMaterials]);
+
   const renderCarport = (cSide: CarportSide) => {
     const settings = getCarportSettings(config,cSide);
     const cw = settings.width / 100;
@@ -829,19 +850,24 @@ export default function GarageModel({ config, colors = [], roofOnly = false, hid
     pillars.push([cSide === 'right' ? w/2 + pSize/2 : -w/2 - pSize/2, h/2, -l/2 + pSize/2]); 
 
     const slatH = 0.12; const slatGap = 0.04; const step = slatH + slatGap;
-    const numSlats = Math.floor((h - 0.05) / step);
+    const numSlats = getCarportSlatCount(config);
     const slats = [];
+    // Lamela: kolor wybrany osobno albo domyślny (ściany / środkowa wstawka).
+    const slatMaterial = (face: 'front' | 'back' | 'side', index: number) => {
+      const custom = settings.slatColors[face]?.[index];
+      if (custom && slatMaterials.get(custom)) return <primitive object={slatMaterials.get(custom)!} attach="material" />;
+      return isCarportInsertSlat(index, numSlats) ? <primitive object={carportInsertMaterial} attach="material" /> : wallMaterialComponent;
+    };
 
     for (let i = 0; i < numSlats; i++) {
       const y = i * step + slatH/2 + 0.05;
-      const isInsert = (i === Math.floor(numSlats/2) || i === Math.floor(numSlats/2) - 1);
 
       if (settings.walls.side) {
         const x = cSide === 'right' ? maxX - pSize/2 : minX + pSize/2;
         slats.push(
           <mesh key={`side-${i}`} position={[x, y, 0]} castShadow>
             <boxGeometry args={[0.02, slatH, l - pSize*2]} />
-            {isInsert ? <primitive object={carportInsertMaterial} attach="material" /> : wallMaterialComponent}
+            {slatMaterial('side', i)}
           </mesh>
         );
       }
@@ -850,7 +876,7 @@ export default function GarageModel({ config, colors = [], roofOnly = false, hid
         slats.push(
           <mesh key={`front-${i}`} position={[x, y, l/2 - pSize/2]} castShadow>
             <boxGeometry args={[cw - pSize*2, slatH, 0.02]} />
-            {isInsert ? <primitive object={carportInsertMaterial} attach="material" /> : wallMaterialComponent}
+            {slatMaterial('front', i)}
           </mesh>
         );
       }
@@ -859,7 +885,7 @@ export default function GarageModel({ config, colors = [], roofOnly = false, hid
         slats.push(
           <mesh key={`back-${i}`} position={[x, y, -l/2 + pSize/2]} castShadow>
             <boxGeometry args={[cw - pSize*2, slatH, 0.02]} />
-            {isInsert ? <primitive object={carportInsertMaterial} attach="material" /> : wallMaterialComponent}
+            {slatMaterial('back', i)}
           </mesh>
         );
       }

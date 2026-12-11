@@ -20,13 +20,18 @@ export interface GarageElement {
   clearanceHeight?: number;
   profile?: SheetProfile;
   hasDoor?: boolean;
+  /** Własny kolor tej bramy; brak = wspólny kolor bram (gateColor). */
+  color?: string;
 }
 
 export interface CarportSettings {
   width?: number;
   postColor?: string;
   walls?: { front: boolean; back: boolean; side: boolean };
+  /** Kolory pojedynczych lameli (indeks od dołu); brak = kolor domyślny. */
+  slatColors?: Partial<Record<CarportFace, string[]>>;
 }
+export type CarportFace = 'front' | 'back' | 'side';
 
 export interface GarageConfig {
   productType?: ProductType;

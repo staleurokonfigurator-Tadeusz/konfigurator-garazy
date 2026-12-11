@@ -1,6 +1,6 @@
 "use client";
 
-import { GarageConfig, RoofType, WallFace, GarageElement, GateType, SheetProfile } from '@/types';
+import { GarageConfig, RoofType, WallFace, GarageElement, GateType, SheetProfile, CarportFace } from '@/types';
 import { Home, Maximize, PaintBucket, Plus, Trash2, BoxSelect, Layers, ChevronDown, Edit2, Settings, Smartphone, Eye, FileText } from 'lucide-react';
 import { isAddonAvailable, isReinforcedFrameAddon, cleanUnavailableOptions, updateGarageElement } from '@/lib/garageOptions';
 import { v4 as uuidv4 } from 'uuid';
@@ -8,7 +8,7 @@ import React, { useMemo, useState, Dispatch, SetStateAction } from 'react';
 import dynamic from 'next/dynamic';
 import { getTrustedParentOrigin, postCheckoutToWordPress, WORDPRESS_MESSAGE_VERSION } from '@/lib/wordpressBridge';
 import EditableDimension from './EditableDimension';
-import { getCarportSides, getCarportSettings, withCarportSettings, getAnchoringPrice, isAnchoringAddon } from '@/lib/garageExtras';
+import { getCarportSides, getCarportSettings, withCarportSettings, getAnchoringPrice, isAnchoringAddon, getCarportSlatColor, getCarportSlatCount, setCarportSlatColors, getGateColor, type CarportSide } from '@/lib/garageExtras';
 import { calculateGaragePrice } from '@/lib/garagePricing';
 import { getFrontCanopy, hasSharedAssemblyRoof } from '@/lib/garageAssembly';
 import RoofTypeIcon from './RoofTypeIcon';
@@ -60,6 +60,8 @@ function Section({ title, icon, children, defaultOpen = true }: { title: string;
 
 export default function ConfigPanel({ config, assemblyConfig, assemblyControls, onDisableCarports, outerCarportSide, setConfig, selectedWall, setSelectedWall, appData, isGeneratingAR, setIsGeneratingAR, isReadOnly = false, isOfferMode = false, onCaptureViewsChange, storeUrl, requestARExport, activeDimId, setActiveDimId }: ConfigPanelProps) {
   const [activeColorEdit, setActiveColorEdit] = useState<string | null>(null);
+  // Edytor lameli wiaty: wybrana ściana i zaznaczone lamele (osobno dla lewej i prawej wiaty).
+  const [slatUi, setSlatUi] = useState<Partial<Record<CarportSide, { face: CarportFace; selected: number[] }>>>({});
   const [elementError, setElementError] = useState('');
   const [region, setRegion] = useState('');
   const [isProcessing, setIsProcessing] = useState(false);
@@ -119,6 +121,7 @@ export default function ConfigPanel({ config, assemblyConfig, assemblyControls, 
         next.carportBaseColor = prev.wallColor;
         next.carportLeft = {...prev.carportLeft, postColor:prev.wallColor};
         next.carportRight = {...prev.carportRight, postColor:prev.wallColor};
+        next.elements = prev.elements.map(element => ({ ...element, color: undefined }));
       }
       return next;
     });
@@ -126,16 +129,37 @@ export default function ConfigPanel({ config, assemblyConfig, assemblyControls, 
 
   const handleColorSelect = (colorId: string) => {
     if (!activeColorEdit || isReadOnly) return;
+
+    // Kolor jednej bramy (własny; wybór koloru wspólnego przywraca „jak pozostałe”).
+    if (activeColorEdit.startsWith('gate:')) {
+      const gateId = activeColorEdit.slice(5);
+      setConfig(prev => ({ ...prev, applyColorToAll: false, elements: prev.elements.map(element => element.id !== gateId ? element : { ...element, color: colorId === prev.gateColor ? undefined : colorId }) }));
+      setActiveColorEdit(null);
+      return;
+    }
+    // Kolor wybranych lameli wiaty.
+    if (activeColorEdit.startsWith('slats:')) {
+      const [, side, face, list] = activeColorEdit.split(':');
+      const indexes = list.split(',').map(Number).filter(Number.isFinite);
+      setConfig(prev => setCarportSlatColors(prev, side as CarportSide, face as CarportFace, indexes, colorId));
+      setSlatUi(previous => ({ ...previous, [side]: { ...(previous[side as CarportSide] || { face: face as CarportFace }), selected: [] } }));
+      setActiveColorEdit(null);
+      return;
+    }
     
     if (config.applyColorToAll) {
       setConfig(prev => ({
         ...prev,
         wallColor: colorId, roofColor: colorId, gateColor: colorId, doorColor: colorId, windowColor: colorId, cornerFlashingColor: colorId, roofFlashingColor: colorId, gutterColor: colorId,
-        carportBaseColor: colorId, carportLeft: {...prev.carportLeft, postColor:colorId}, carportRight: {...prev.carportRight, postColor:colorId}
+        carportBaseColor: colorId, carportLeft: {...prev.carportLeft, postColor:colorId}, carportRight: {...prev.carportRight, postColor:colorId},
+        elements: prev.elements.map(element => ({ ...element, color: undefined })),
       }));
     } else if (activeColorEdit === 'carport-left' || activeColorEdit === 'carport-right') {
       const side = activeColorEdit === 'carport-left' ? 'left' : 'right';
       setConfig(prev => withCarportSettings(prev, side, { postColor: colorId }));
+    } else if (activeColorEdit === 'gateColor') {
+      // Kolor wspólny ustawia wszystkie bramy naraz.
+      setConfig(prev => ({ ...prev, gateColor: colorId, elements: prev.elements.map(element => ({ ...element, color: undefined })) }));
     } else {
       updateConfig(activeColorEdit as keyof GarageConfig, colorId as any);
     }
@@ -261,6 +285,56 @@ export default function ConfigPanel({ config, assemblyConfig, assemblyControls, 
       </div>
     </div>
   );
+
+  // Edytor kolorów lameli: podgląd ściany, w którym każdą lamelę można zaznaczyć i przemalować.
+  const renderSlatEditor = (side: CarportSide, label: string) => {
+    const settings = getCarportSettings(config, side);
+    const faces = (['front', 'side', 'back'] as const).filter(face => settings.walls[face]);
+    if (!faces.length) return null;
+    const ui = slatUi[side];
+    const face = ui && faces.includes(ui.face as typeof faces[number]) ? ui.face : faces[0];
+    const selected = ui && ui.face === face ? ui.selected : [];
+    const count = getCarportSlatCount(config);
+    const faceName = (value: CarportFace) => value === 'front' ? 'Przód' : value === 'back' ? 'Tył' : 'Bok';
+    const setUi = (next: { face: CarportFace; selected: number[] }) => setSlatUi(previous => ({ ...previous, [side]: next }));
+    const toggle = (index: number) => setUi({ face, selected: selected.includes(index) ? selected.filter(item => item !== index) : [...selected, index] });
+    const editKey = `slats:${side}:${face}:${selected.join(',')}`;
+    const custom = settings.slatColors[face] || [];
+    return <div className="rounded-xl border border-zinc-200 bg-white p-3">
+      <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+        <p className="text-xs font-bold uppercase text-zinc-500">Kolory lameli</p>
+        {faces.length > 1 && <div className="flex gap-1 rounded-lg bg-zinc-100 p-1">
+          {faces.map(item => <button key={item} type="button" onClick={() => setUi({ face: item, selected: [] })}
+            className={`rounded-md px-2.5 py-1 text-xs font-bold ${item === face ? 'bg-white text-zinc-900 shadow-sm' : 'text-zinc-500'}`}>{faceName(item)}</button>)}
+        </div>}
+      </div>
+      <p className="mb-2 text-[11px] text-zinc-500">{isReadOnly ? `${label} – ${faceName(face).toLowerCase()}` : 'Kliknij lamele, aby je zaznaczyć, a potem zmień ich kolor.'}</p>
+      <div className="flex flex-col gap-1 rounded-lg bg-zinc-800 p-1.5" role="group" aria-label={`${label} – lamele: ${faceName(face).toLowerCase()}`}>
+        {Array.from({ length: count }, (_, k) => count - 1 - k).map(index => {
+          const color = getColorData(getCarportSlatColor(config, side, face, index));
+          const isSelected = selected.includes(index);
+          return <button key={index} type="button" disabled={isReadOnly} aria-pressed={isSelected} onClick={() => toggle(index)}
+            title={`Lamela ${index + 1}: ${color.label}`}
+            className={`relative flex h-6 items-center justify-between rounded-[3px] bg-cover bg-center px-2 text-[10px] font-black transition ${isSelected ? 'ring-2 ring-[var(--theme)] ring-offset-1 ring-offset-zinc-800' : 'hover:brightness-110'}`}
+            style={color.texture ? { backgroundImage: `url(${color.texture})` } : { backgroundColor: color.hex }}>
+            <span className="rounded bg-black/45 px-1 text-white">{String(index + 1).padStart(2, '0')}</span>
+            {custom[index] && <span className="rounded bg-black/45 px-1 text-white">{color.label}</span>}
+          </button>;
+        })}
+      </div>
+      {!isReadOnly && <div className="mt-3 flex flex-wrap items-center gap-2">
+        <button type="button" onClick={() => setUi({ face, selected: selected.length === count ? [] : Array.from({ length: count }, (_, index) => index) })}
+          className="rounded-lg border border-zinc-300 bg-white px-3 py-2 text-xs font-bold text-zinc-800">{selected.length === count ? 'Odznacz wszystkie' : 'Zaznacz wszystkie'}</button>
+        {selected.length > 0 && <>
+          <button type="button" onClick={() => setActiveColorEdit(activeColorEdit === editKey ? null : editKey)}
+            className="rounded-lg bg-[var(--theme)] px-3 py-2 text-xs font-black text-white">Zmień kolor ({selected.length})</button>
+          {selected.some(index => custom[index]) && <button type="button" onClick={() => { setConfig(prev => setCarportSlatColors(prev, side, face, selected, null)); setUi({ face, selected: [] }); }}
+            className="rounded-lg border border-zinc-300 bg-white px-3 py-2 text-xs font-bold text-zinc-700">Przywróć domyślny</button>}
+        </>}
+      </div>}
+      {activeColorEdit?.startsWith(`slats:${side}:`) && !isReadOnly && <div className="mt-3 overflow-hidden rounded-xl"><InlineColorSelector /></div>}
+    </div>;
+  };
 
   return (
     <div className="pb-12">
@@ -400,6 +474,7 @@ export default function ConfigPanel({ config, assemblyConfig, assemblyControls, 
                     </label>)}
                   </div>
                 </div>
+                {renderSlatEditor(side, label)}
               </div>;
             })}
           </>}
@@ -462,6 +537,22 @@ export default function ConfigPanel({ config, assemblyConfig, assemblyControls, 
               </div>
             </div>
             
+            {(() => {
+              const gateColor = getColorData(getGateColor(config, gate));
+              const editing = activeColorEdit === 'gate:' + gate.id;
+              return <div className="mb-4 overflow-hidden rounded-xl border border-zinc-200">
+                <div className="flex items-center gap-3 bg-zinc-50 p-3">
+                  <span className="h-9 w-9 shrink-0 rounded-lg border border-zinc-300 bg-cover bg-center" style={gateColor.texture ? { backgroundImage: `url(${gateColor.texture})` } : { backgroundColor: gateColor.hex }} />
+                  <span className="min-w-0 flex-1 text-sm leading-tight text-zinc-800">Kolor bramy<br /><strong className="break-words">{gateColor.label}</strong>
+                    <span className="block text-[11px] text-zinc-500">{gate.color ? 'własny kolor tej bramy' : gates.length > 1 ? 'wspólny dla wszystkich bram' : 'kolor bramy'}</span></span>
+                  {!isReadOnly && gate.color && <button type="button" onClick={() => updateElement(gate.id, { color: undefined })}
+                    className="shrink-0 rounded-lg border border-zinc-300 bg-white px-2.5 py-2 text-[11px] font-bold text-zinc-700">Jak pozostałe</button>}
+                  {!isReadOnly && <button type="button" aria-label={`Zmień kolor bramy #${i + 1}`} onClick={() => setActiveColorEdit(editing ? null : 'gate:' + gate.id)}
+                    className={`grid h-9 w-9 shrink-0 place-items-center rounded-lg border bg-white ${editing ? 'border-[var(--theme)] text-[var(--theme)]' : 'border-zinc-300 text-zinc-600'}`}><PaintBucket size={16} /></button>}
+                </div>
+                {editing && !isReadOnly && <InlineColorSelector />}
+              </div>;
+            })()}
             {isPir && i === 0 && <p className="mb-3 text-xs font-semibold text-zinc-600">Ta brama jest w cenie PIR. Dodatkowe drzwi i napęd według cennika.</p>}
             <div className="space-y-4 mb-3">
             {isOfferMode ? (() => {
@@ -834,7 +925,7 @@ export default function ConfigPanel({ config, assemblyConfig, assemblyControls, 
             {[
               { label: 'Kolor ścian', key: 'wallColor' },
               { label: 'Kolor dachu', key: 'roofColor' },
-              { label: 'Brama', key: 'gateColor' },
+              { label: gates.length > 1 ? 'Bramy (wszystkie)' : 'Brama', key: 'gateColor' },
               { label: 'Kolor drzwi', key: 'doorColor' },
               { label: 'Kolor okien', key: 'windowColor' },
               { label: 'Kolor rynien', key: 'gutterColor' },

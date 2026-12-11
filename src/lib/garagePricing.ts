@@ -1,6 +1,6 @@
 import type { GarageConfig } from '@/types';
 import { isPirGarage, getPirPricePerM2 } from './garageMaterial';
-import { getCarportSides, getCarportSettings, getCarportLayout, getAnchoringPrice, isAnchoringAddon } from './garageExtras';
+import { getCarportSides, getCarportSettings, getCarportSlatColorIds, getCarportLayout, getAnchoringPrice, isAnchoringAddon } from './garageExtras';
 import { isAddonAvailable, isReinforcedFrameAddon, type PricedAddon } from './garageOptions';
 import { getAssemblyLayout } from './garageAssembly';
 
@@ -104,7 +104,10 @@ export function calculateGarageUnit(config: GarageConfig, appData: GaragePricing
       config.wallColor, config.roofColor, config.gateColor, 
       config.doorColor, config.windowColor, 
       config.cornerFlashingColor, config.roofFlashingColor, config.gutterColor,
-      ...getCarportSides(config).map(side => getCarportSettings(config, side).postColor)
+      ...getCarportSides(config).map(side => getCarportSettings(config, side).postColor),
+      // Własne kolory bram i lameli liczą się tak samo jak pozostałe kolory (raz na kolor).
+      ...(config.elements || []).filter(element => element.type === 'gate' && element.color).map(element => element.color as string),
+      ...getCarportSlatColorIds(config),
     ];
     const uniqueColors = Array.from(new Set(activeColors));
     let hasWoodColor = false;

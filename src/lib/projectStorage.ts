@@ -22,7 +22,9 @@ export function isGarageProjectConfig(value: unknown, nested = false): value is 
     if (settings !== undefined && (!settings || typeof settings !== 'object' || Array.isArray(settings)
       || (settings.width !== undefined && !finiteBetween(settings.width,100,500))
       || (settings.postColor !== undefined && (typeof settings.postColor !== 'string' || settings.postColor.length > 100))
-      || (settings.walls !== undefined && (!settings.walls || typeof settings.walls !== 'object' || !['front','back','side'].every(face => typeof (settings.walls as Record<string,unknown>)[face] === 'boolean'))))) return false;
+      || (settings.walls !== undefined && (!settings.walls || typeof settings.walls !== 'object' || !['front','back','side'].every(face => typeof (settings.walls as Record<string,unknown>)[face] === 'boolean')))
+      || (settings.slatColors !== undefined && (!settings.slatColors || typeof settings.slatColors !== 'object' || Array.isArray(settings.slatColors)
+        || !Object.entries(settings.slatColors as Record<string, unknown>).every(([face, list]) => ['front','back','side'].includes(face) && Array.isArray(list) && list.length <= 60 && list.every(id => typeof id === 'string' && id.length <= 100)))))) return false;
   }
   if (c.frontCanopyWalls !== undefined && typeof c.frontCanopyWalls !== 'boolean') return false;
   if (c.frontCanopy !== undefined && !finiteBetween(c.frontCanopy, 0, 150)) return false;
@@ -40,6 +42,7 @@ export function isGarageProjectConfig(value: unknown, nested = false): value is 
     if (!['gate','door','window','pvc-window','skylight'].includes(el.type) || !['front','back','left','right'].includes(el.wall)) return false;
     if (!finiteBetween(el.width, 20, el.type === 'gate' ? 600 : 3000) || !finiteBetween(el.height, 20, 350) || !finiteBetween(el.x, -1500, 1500) || !finiteBetween(el.y, 0, 350)) return false;
     if (el.type === 'gate' && !['up-and-over','sectional','swing'].includes(el.gateType)) return false;
+    if (el.color !== undefined && (typeof el.color !== 'string' || el.color.length > 100)) return false;
   }
   return true;
 }
