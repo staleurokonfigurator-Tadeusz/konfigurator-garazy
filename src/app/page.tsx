@@ -12,6 +12,7 @@ import { Car, Columns2, DoorOpen, Eye, FileDown, Layers3, Share2, Sparkles, X } 
 import { CarFitBadge, CompareDialog, EMPTY_QUOTE_DRAFT, FoundationDialog, QuickStartCard, QuoteDialog, ShareDialog, VisualizationDialog, type QuoteDraft, type QuoteState, type SavedVariant, type VisualizationState } from '@/components/GarageExtras';
 import { customerRows, quoteSpecRows, type QuoteCustomer } from '@/lib/quoteSummary';
 import { buildShareUrl, encodeShareConfig } from '@/lib/projectShare';
+import { sendQuoteRequest } from '@/lib/wordpressBridge';
 import { getThreePerformanceProfile } from '@/lib/threePerformance';
 import type { VisualizationCaptureFn, VisualizationMode } from '@/components/VisualizationCapture';
 import type { CarType } from '@/lib/garagePresets';
@@ -313,7 +314,7 @@ export default function Home() {
     const spec = quoteSpecRows(quoteConfig, colorLabel, appData?.addons || []);
     setQuote({ status: 'sending', step: 'Przygotowuję wizualizację…', progress: 0.03 });
     try {
-      const form = new FormData();
+      let pdf: Blob | undefined, image: Blob | undefined;
       if (productType === 'garage') {
         const settle = gatesOpen || Boolean(carType);
         setCapturingVisualization(true);
@@ -329,11 +330,10 @@ export default function Home() {
         setCapturingVisualization(false);
         setQuote({ status: 'sending', step: 'Składam dokument PDF z wymiarami i rzutami…', progress: 0.72 });
         const { generateVisualizationPdf } = await import('@/lib/offerPdf');
-        const pdf = await generateVisualizationPdf(config, shots, { brand: pdfBrand(), colorLabel, download: false, quote: { customer: customerRows(customer), spec } });
-        form.append('pdf', pdf, 'wizualizacja.pdf');
+        pdf = await generateVisualizationPdf(config, shots, { brand: pdfBrand(), colorLabel, download: false, quote: { customer: customerRows(customer), spec } });
       } else {
-        const image = snapshotCanvas();
-        if (image) form.append('image', await (await fetch(image)).blob(), 'podglad.jpg');
+        const snapshot = snapshotCanvas();
+        if (snapshot) image = await (await fetch(snapshot)).blob();
       }
       setQuote({ status: 'sending', step: 'Wysyłam zapytanie…', progress: 0.88 });
       let shareUrl = '';
@@ -342,15 +342,17 @@ export default function Home() {
         shareUrl = buildShareUrl(pageUrl, productType, await encodeShareConfig(quoteConfig));
       } catch { shareUrl = ''; }
       const productName = productType === 'carport' ? 'wiata' : productType === 'pergola' ? 'pergola' : productType === 'trash' ? 'wiata śmietnikowa' : 'garaż';
-      form.append('payload', JSON.stringify({
-        customer, spec, product: productName, shareUrl, website: quoteDraft.website,
-        summary: `${productName} ${quoteConfig.width} × ${quoteConfig.length} cm, wysokość ${quoteConfig.height} cm`,
-        estimatedPrice: productType === 'garage' ? calculateGaragePrice(config, appData || {}) : undefined,
-      }));
-      form.append('config', JSON.stringify(quoteConfig));
-      const response = await fetch('/api/quote', { method: 'POST', body: form });
-      const result = await response.json().catch(() => ({}));
-      if (!response.ok || !result.ok) throw new Error(result.message || 'Nie udało się wysłać zapytania.');
+      const result = await sendQuoteRequest({
+        payload: JSON.stringify({
+          customer, spec, product: productName, shareUrl, website: quoteDraft.website,
+          summary: `${productName} ${quoteConfig.width} × ${quoteConfig.length} cm, wysokość ${quoteConfig.height} cm`,
+          estimatedPrice: productType === 'garage' ? calculateGaragePrice(config, appData || {}) : undefined,
+        }),
+        config: JSON.stringify(quoteConfig),
+        pdf, image,
+        storeUrl: storeUrl || appData?.storeUrl,
+      });
+      if (!result.ok) throw new Error(result.message || 'Nie udało się wysłać zapytania.');
       setQuote({ status: 'done' });
       setQuoteDraft(EMPTY_QUOTE_DRAFT);
     } catch (error) {
