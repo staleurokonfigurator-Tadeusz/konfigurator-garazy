@@ -1,0 +1,2 @@
+park.hdr – HDRI z Poly Haven (polyhaven.com), licencja CC0, w wersji 1k z repozytorium pmndrs/assets (CC0).
+Używane tylko jako światło otoczenia w trybie fotorealistycznym wizualizacji (nie jest widoczne w tle).
