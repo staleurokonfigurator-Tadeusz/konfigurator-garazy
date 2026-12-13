@@ -25,6 +25,7 @@ import Script from 'next/script';
 import AssemblyPanel from '@/components/AssemblyPanel';
 import { standaloneUnit, hasSharedAssemblyRoof, getAssemblyLayout } from '@/lib/garageAssembly';
 import ProjectToolbar from '@/components/ProjectToolbar';
+import CookieNotice from '@/components/CookieNotice';
 import { projectStorageKey, readDraft, writeDraft } from '@/lib/projectStorage';
 import { cleanUnavailableOptions } from '@/lib/garageOptions';
 
@@ -585,6 +586,7 @@ export default function Home() {
           )}
         </div>
       </main>
+      {!isOfferMode && <CookieNotice />}
       {quote && <QuoteDialog state={quote} draft={quoteDraft} setDraft={setQuoteDraft} onSubmit={sendQuote} onClose={() => setQuote(null)} />}
       {visualization && <VisualizationDialog state={visualization} onClose={() => setVisualization(null)} onRetry={() => prepareVisualization(lastVisualizationMode.current)}
         onChoose={prepareVisualization} onCancel={cancelVisualization} lowPower={getThreePerformanceProfile().lowPower}

@@ -54,24 +54,36 @@ export function calculateGarageUnit(config: GarageConfig, appData: GaragePricing
         if (el.width === 80 && el.height === 60) totalBase += safeNum(pricing.win_80x60);
         else if (el.width === 40 && el.height === 180) totalBase += safeNum(pricing.win_40x180);
         else if (el.width === 60 && el.height === 180) totalBase += safeNum(pricing.win_60x180);
+        else {
+          // Wymiar niestandardowy: cena najmniejszego okna z cennika, w którym się mieści
+          // (a gdy jest większe od wszystkich – najdroższego). Wycenę i tak potwierdza handlowiec.
+          const presets = [
+            { w: 80, h: 60, price: safeNum(pricing.win_80x60) },
+            { w: 40, h: 180, price: safeNum(pricing.win_40x180) },
+            { w: 60, h: 180, price: safeNum(pricing.win_60x180) },
+          ];
+          const fitting = presets.filter(preset => el.width <= preset.w && el.height <= preset.h).sort((a, b) => a.price - b.price)[0];
+          totalBase += fitting ? fitting.price : Math.max(...presets.map(preset => preset.price));
+        }
       }
       if (el.type === 'gate') {
         const includedGate = includedPirGateAvailable;
         includedPirGateAvailable = false;
         if (!includedGate) {
           if (el.gateType === 'up-and-over') {
-            if (el.width === 200) totalBase += safeNum(pricing.gate_up_2x2);
-            else if (el.width === 290 || el.width === 300) totalBase += safeNum(pricing.gate_up_3x2);
-            else if (el.width === 400) totalBase += safeNum(pricing.gate_up_4x2);
-            else if (el.width === 500) totalBase += safeNum(pricing.gate_up_5x2);
+            // Szerokości z cennika jak dotąd; niestandardowe – cena najbliższej większej bramy.
+            if (el.width <= 200) totalBase += safeNum(pricing.gate_up_2x2);
+            else if (el.width <= 300) totalBase += safeNum(pricing.gate_up_3x2);
+            else if (el.width <= 400) totalBase += safeNum(pricing.gate_up_4x2);
+            else totalBase += safeNum(pricing.gate_up_5x2);
           } else if (el.gateType === 'sectional') {
             if (el.width === 300) totalBase += safeNum(pricing.gate_sec_3x2);
             else if (el.width === 400) totalBase += safeNum(pricing.gate_sec_4x2);
             else if (el.width === 500) totalBase += safeNum(pricing.gate_sec_5x2);
           } else if (el.gateType === 'swing') {
-            if (el.width === 200) totalBase += safeNum(pricing.gate_double_3x2) - 100; // orientacyjna cena bazowa
-            else if (el.width === 300) totalBase += safeNum(pricing.gate_double_3x2);
-            else if (el.width === 400) totalBase += safeNum(pricing.gate_double_4x2);
+            if (el.width <= 200) totalBase += safeNum(pricing.gate_double_3x2) - 100; // orientacyjna cena bazowa
+            else if (el.width <= 300) totalBase += safeNum(pricing.gate_double_3x2);
+            else totalBase += safeNum(pricing.gate_double_4x2);
           }
         }
         if (el.hasDoor) {
@@ -148,4 +160,16 @@ export function calculateGaragePrice(config: GarageConfig, data: GaragePricingDa
   const base = units.reduce((sum, unit) => sum + calculateGarageUnit(unit, data), 0);
   const middle = layout.gap * layout.middleLength / 10000 * safeNum(data.pricing?.integrated_carport_m2_v);
   return Math.round((base + middle) * 100) / 100;
+}
+
+/** Czy otwór ma wymiar z cennika (bramy segmentowe są zawsze gotowymi rozmiarami). */
+export function isStandardOpeningSize(el: { type: string; width: number; height: number; gateType?: string }) {
+  if (el.type === 'window' || el.type === 'pvc-window') return [[80, 60], [40, 180], [60, 180]].some(([w, h]) => el.width === w && el.height === h);
+  if (el.type === 'gate') {
+    if (el.height !== 200) return false;
+    if (el.gateType === 'swing') return [200, 300, 400].includes(el.width);
+    if (el.gateType === 'sectional') return [300, 400, 500].includes(el.width);
+    return [200, 290, 300, 400, 500].includes(el.width);
+  }
+  return true;
 }

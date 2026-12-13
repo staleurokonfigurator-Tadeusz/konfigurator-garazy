@@ -1,6 +1,6 @@
 "use client";
 
-import { useRef, useState } from 'react';
+import { useMemo, useRef, useState } from 'react';
 import { useFrame } from '@react-three/fiber';
 import { Html, Line } from '@react-three/drei';
 import * as THREE from 'three';
@@ -61,6 +61,47 @@ export function openingOutline(config: GarageConfig, el: GarageElement): V3[] {
   return [p(-hw, -hh), p(hw, -hh), p(hw, hh), p(-hw, hh), p(-hw, -hh)];
 }
 
+const WALL_TANGENTS: Record<WallFace, V3> = { front: [1, 0, 0], back: [-1, 0, 0], left: [0, 0, 1], right: [0, 0, -1] };
+
+/** Punkt na ścianie: s – położenie wzdłuż ściany (cm, od środka), y – wysokość (cm), out – odsunięcie od ściany (m). */
+function wallPoint(config: GarageConfig, wall: WallFace, s: number, y: number, out = 0.02): V3 {
+  const w = config.width / 100, l = config.length / 100;
+  switch (wall) {
+    case 'front': return [s / 100, y / 100, l / 2 + out];
+    case 'back': return [-s / 100, y / 100, -l / 2 - out];
+    case 'left': return [-w / 2 - out, y / 100, s / 100];
+    case 'right': return [w / 2 + out, y / 100, -s / 100];
+  }
+}
+
+/**
+ * Wymiary drugoplanowe: odsunięcia bram, drzwi i okien od narożników ściany i od siebie
+ * (wzdłuż podstawy ściany) oraz wysokość od posadzki dla otworów nad ziemią.
+ */
+function OpeningOffsets({ config, wall, plan, chain = true }: { config: GarageConfig; wall: WallFace; plan: boolean; chain?: boolean }) {
+  const length = wall === 'front' || wall === 'back' ? config.width : config.length;
+  const openings = config.elements.filter(el => el.wall === wall && el.type !== 'skylight')
+    .map(el => ({ el, from: el.x - el.width / 2, to: el.x + el.width / 2 }))
+    .sort((a, b) => a.from - b.from);
+  if (!openings.length) return null;
+  const gaps: Array<{ from: number; to: number }> = [];
+  let cursor = -length / 2;
+  openings.forEach(opening => {
+    if (opening.from > cursor + 0.5) gaps.push({ from: cursor, to: opening.from });
+    cursor = Math.max(cursor, opening.to);
+  });
+  if (length / 2 > cursor + 0.5) gaps.push({ from: cursor, to: length / 2 });
+  const normal = WALL_NORMALS[wall], tangent = WALL_TANGENTS[wall];
+  const chainOffset: V3 = plan ? [0, -0.3, 0] : [normal[0] * 0.32, 0, normal[2] * 0.32];
+  const sideOffset: V3 = [-tangent[0] * 0.14, 0, -tangent[2] * 0.14];
+  return <group>
+    {chain && gaps.map(gap => <DimLine key={`g-${wall}-${gap.from}`} a={wallPoint(config, wall, gap.from, 1)} b={wallPoint(config, wall, gap.to, 1)}
+      offset={chainOffset} label={`${Math.round(gap.to - gap.from)}`} tone="muted" />)}
+    {openings.filter(({ el }) => el.y > 1).map(({ el, from }) => <DimLine key={`y-${el.id}`} a={wallPoint(config, wall, from, 0)} b={wallPoint(config, wall, from, el.y)}
+      offset={sideOffset} label={`${Math.round(el.y)}`} tone="muted" />)}
+  </group>;
+}
+
 /** Odcinki wzdłuż frontu (cm, współrzędne świata): garaże, wiaty i przejazd. */
 export function frontSegments(config: GarageConfig) {
   const layout = getAssemblyLayout(config);
@@ -96,10 +137,21 @@ export default function GarageDimensions({ config, mode, planView }: { config: G
   // W 3D długość i szczyt pokazujemy po stronie widocznej z kamery.
   const [cameraOnRight, setCameraOnRight] = useState(false);
   const centerX = layout.centerX / 100;
+  // Ściany zwrócone do kamery – tylko na nich pokazujemy odsunięcia otworów (bez bałaganu z tyłu).
+  const [facing, setFacing] = useState('front');
+  const centerZ = 0;
   useFrame(({ camera }) => {
     const right = camera.position.x > centerX;
     if (right !== cameraOnRight) setCameraOnRight(right);
+    const halfW = layout.width / 200, halfL = layout.length / 200;
+    const next = (['front', 'back', 'left', 'right'] as WallFace[]).filter(wall => {
+      const n = WALL_NORMALS[wall];
+      const cx = centerX + n[0] * halfW, cz = centerZ + n[2] * halfL;
+      return (camera.position.x - cx) * n[0] + (camera.position.z - cz) * n[2] > 0.3;
+    }).join(',');
+    if (next !== facing) setFacing(next);
   });
+  const facingWalls = useMemo(() => new Set(facing.split(',') as WallFace[]), [facing]);
   const units = [
     { unit: layout.first, x: layout.firstX, z: layout.firstZ },
     ...(layout.second ? [{ unit: layout.second, x: layout.secondX, z: layout.secondZ }] : []),
@@ -182,6 +234,9 @@ export default function GarageDimensions({ config, mode, planView }: { config: G
     {groundLine && sideView && <Line points={[[sideX + (sideIsLeft ? -0.01 : 0.01), 0.002, frontZ + 2.5], [sideX + (sideIsLeft ? -0.01 : 0.01), 0.002, backZ - 2.5]]} color="#6b7280" lineWidth={2} />}
     {planView !== 'top' || !plan ? units.map(({ unit, x, z }) => <group key={`${x}`} position={[x / 100, 0, z / 100]}>
       {unit.elements.filter(el => el.type !== 'skylight').map(el => <Line key={`outline-${el.id}`} points={openingOutline(unit, el)} color={themeColor} lineWidth={2} transparent opacity={0.9} />)}
+      {(['front', 'back', 'left', 'right'] as WallFace[]).filter(wall => plan ? wall === planView : facingWalls.has(wall)).map(wall =>
+        // W rzucie przodu/tyłu odsunięcia w poziomie pokazuje już łańcuch wymiarów pod ścianą.
+        <OpeningOffsets key={`off-${wall}`} config={unit} wall={wall} plan={plan} chain={!(plan && (wall === 'front' || wall === 'back'))} />)}
       {unit.elements.map(el => <OpeningLabel key={el.id} wall={el.wall} fixedVisible={plan ? el.wall === planView : undefined} position={elementCenter(unit, el)}>
         <span className="block text-[8px] font-bold uppercase opacity-80">{ELEMENT_NAMES[el.type] || 'Otwór'}</span>
         {el.width} × {el.height}

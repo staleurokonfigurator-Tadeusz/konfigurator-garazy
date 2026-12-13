@@ -10,7 +10,7 @@ import { useFrame, useThree } from '@react-three/fiber';
 import { CameraControls, Html, Line, OrthographicCamera, useTexture } from '@react-three/drei';
 import CameraControlsImpl from 'camera-controls';
 import * as THREE from 'three';
-import { Box, Camera, Maximize2, Minimize2, MoreHorizontal, Ruler, RotateCw, Square } from 'lucide-react';
+import { Box, Camera, Maximize2, Minimize2, MoreHorizontal, Ruler, RotateCw, ShieldCheck, Square } from 'lucide-react';
 
 export type ViewMode = '3d' | '2d';
 export type PlanView = 'front' | 'back' | 'left' | 'right' | 'top';
@@ -158,7 +158,12 @@ const DIM_COLOR = '#1f2937';
 const add = (a: V3, b: V3): V3 => [a[0] + b[0], a[1] + b[1], a[2] + b[2]];
 const scale = (a: V3, s: number): V3 => [a[0] * s, a[1] * s, a[2] * s];
 
-export function DimLabel({ position, children, tone = 'dark' }: { position: V3; children: ReactNode; tone?: 'dark' | 'light' | 'accent' }) {
+export type DimTone = 'dark' | 'light' | 'accent' | 'muted';
+
+export function DimLabel({ position, children, tone = 'dark' }: { position: V3; children: ReactNode; tone?: DimTone }) {
+  if (tone === 'muted') return <Html position={position} center zIndexRange={[30, 0]} style={{ pointerEvents: 'none' }}>
+    <div className="whitespace-nowrap rounded border border-zinc-300/80 bg-white/85 px-1 py-px text-[9px] font-bold leading-tight text-zinc-600 shadow-sm md:text-[10px]">{children}</div>
+  </Html>;
   const cls = tone === 'accent' ? 'bg-[var(--theme,#ea580c)] text-white border-white/40'
     : tone === 'light' ? 'bg-white/95 text-zinc-800 border-zinc-300' : 'bg-zinc-900/90 text-white border-white/20';
   return <Html position={position} center zIndexRange={[40, 0]} style={{ pointerEvents: 'none' }}>
@@ -170,7 +175,10 @@ export function DimLabel({ position, children, tone = 'dark' }: { position: V3; 
  * Linia wymiarowa: punkty a i b leżą na konstrukcji, `offset` odsuwa linię
  * na zewnątrz. Rysuje linie pomocnicze, kreski zakończeń i opis w środku.
  */
-export function DimLine({ a, b, offset, label, tone = 'dark', labelShift = 0.18 }: { a: V3; b: V3; offset: V3; label: ReactNode; tone?: 'dark' | 'light' | 'accent'; labelShift?: number }) {
+export function DimLine({ a, b, offset, label, tone = 'dark', labelShift = 0.18 }: { a: V3; b: V3; offset: V3; label: ReactNode; tone?: DimTone; labelShift?: number }) {
+  // Wymiary drugoplanowe (np. odsunięcia otworów): cieńsze, szare linie.
+  const color = tone === 'muted' ? '#6b7280' : DIM_COLOR;
+  const weight = tone === 'muted' ? 0.7 : 1;
   const len = Math.hypot(offset[0], offset[1], offset[2]) || 1;
   const dir = scale(offset, 1 / len);
   const a2 = add(a, offset), b2 = add(b, offset);
@@ -182,11 +190,11 @@ export function DimLine({ a, b, offset, label, tone = 'dark', labelShift = 0.18 
   const tick = (p: V3): V3[] => [add(p, scale(add(u, dir), -0.07)), add(p, scale(add(u, dir), 0.07))];
   const mid = scale(add(a2, b2), 0.5);
   return <group>
-    <Line points={[add(a, scale(dir, 0.04)), add(a2, scale(dir, ext))]} color={DIM_COLOR} lineWidth={1} transparent opacity={0.55} />
-    <Line points={[add(b, scale(dir, 0.04)), add(b2, scale(dir, ext))]} color={DIM_COLOR} lineWidth={1} transparent opacity={0.55} />
-    <Line points={[a2, b2]} color={DIM_COLOR} lineWidth={1.6} />
-    <Line points={tick(a2)} color={DIM_COLOR} lineWidth={2} />
-    <Line points={tick(b2)} color={DIM_COLOR} lineWidth={2} />
+    <Line points={[add(a, scale(dir, 0.04)), add(a2, scale(dir, ext))]} color={color} lineWidth={1 * weight} transparent opacity={0.55} />
+    <Line points={[add(b, scale(dir, 0.04)), add(b2, scale(dir, ext))]} color={color} lineWidth={1 * weight} transparent opacity={0.55} />
+    <Line points={[a2, b2]} color={color} lineWidth={1.6 * weight} />
+    <Line points={tick(a2)} color={color} lineWidth={2 * weight} />
+    <Line points={tick(b2)} color={color} lineWidth={2 * weight} />
     <DimLabel position={add(mid, scale(dir, labelShift * 0))} tone={tone}>{label}</DimLabel>
   </group>;
 }
@@ -308,6 +316,9 @@ export function ViewerShell({ state, setState, children, hideToolbar = false, fi
               className={`flex w-full items-center gap-3 rounded-xl px-3 py-3 text-left text-[15px] font-bold md:py-2.5 md:text-[13px] ${tool.primary ? 'md:hidden' : ''} ${tool.active ? 'bg-zinc-900 text-white' : 'text-zinc-800 hover:bg-zinc-100'}`}>
               <span className="flex h-5 w-5 items-center justify-center">{tool.icon}</span>{tool.label}
             </button>)}
+            <a href="/polityka-prywatnosci" target="_blank" rel="noopener" onClick={() => setMenuOpen(false)} className="mt-1 flex w-full items-center gap-3 rounded-xl border-t border-zinc-100 px-3 py-3 text-left text-[13px] font-semibold text-zinc-500 hover:bg-zinc-100 md:py-2 md:text-[12px]">
+              <span className="flex h-5 w-5 items-center justify-center"><ShieldCheck size={15} /></span>Polityka prywatności i cookies
+            </a>
           </div>}
           {!plan && <button type="button" title="Obracaj model" aria-label="Obracaj model" aria-pressed={state.autoRotate} onClick={() => setState(s => ({ ...s, autoRotate: !s.autoRotate }))} className={`${btn} ${state.autoRotate ? active : idle}`}><RotateCw size={15} /></button>}
           <button type="button" title="Zapisz zdjęcie" aria-label="Zapisz zdjęcie projektu" onClick={takePhoto} className={`${btn} ${idle}`}><Camera size={15} /></button>

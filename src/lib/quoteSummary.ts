@@ -2,6 +2,7 @@ import type { GarageConfig, GarageElement, WallFace } from '@/types';
 import { getAssemblyLayout } from '@/lib/garageAssembly';
 import { getCarportSettings, getCarportSides, getCarportSlatColor, getCarportSlatCount, getGateColor } from '@/lib/garageExtras';
 import { PREVIEW_ROOF_RISE_CM } from '@/lib/roofDimensions';
+import { isStandardOpeningSize } from '@/lib/garagePricing';
 
 /**
  * Pełna specyfikacja konfiguracji do zapytania o wycenę (mail i ostatnia strona PDF).
@@ -39,7 +40,7 @@ const OPTION_NAMES: Record<string, string> = {
 const profile = (value?: string) => PROFILE_NAMES[value || ''] || value || 'pionowe T-7';
 
 function elementLine(element: GarageElement, colorLabel: (id?: string) => string, config: GarageConfig) {
-  const size = `${element.width} × ${element.height} cm`;
+  const size = `${element.width} × ${element.height} cm${isStandardOpeningSize(element) ? '' : ' (wymiar niestandardowy)'}`;
   // x to położenie środka otworu względem środka ściany – podajemy odległość od lewego narożnika.
   const wallLength = element.wall === 'front' || element.wall === 'back' ? config.width : config.length;
   const fromLeft = Math.max(0, Math.round(wallLength / 2 + element.x - element.width / 2));
