@@ -8,6 +8,7 @@ import React, { useMemo, useState, Dispatch, SetStateAction } from 'react';
 import dynamic from 'next/dynamic';
 import { getTrustedParentOrigin, postCheckoutToWordPress, WORDPRESS_MESSAGE_VERSION } from '@/lib/wordpressBridge';
 import EditableDimension from './EditableDimension';
+import DimensionField from './DimensionField';
 import { getCarportSides, getCarportSettings, withCarportSettings, getAnchoringPrice, isAnchoringAddon, getCarportSlatColor, getCarportSlatCount, setCarportSlatColors, getGateColor, type CarportSide } from '@/lib/garageExtras';
 import { calculateGaragePrice } from '@/lib/garagePricing';
 import { pricesVisible } from '@/lib/priceVisibility';
@@ -112,6 +113,8 @@ export default function ConfigPanel({ config, assemblyConfig, assemblyControls, 
     if (isReadOnly) return;
     setConfig(prev => {
       const next = { ...prev, [key]: value };
+      // Drzwi domyślnie mają takie samo przetłoczenie jak ściany.
+      if (key === 'wallProfile') next.doorProfile = value as GarageConfig['doorProfile'];
       if (key === 'buildingMaterial' && value === 'pir') {
         next.extraOptions = (prev.extraOptions || []).filter(option => option !== 'roofTile');
       }
@@ -525,10 +528,12 @@ export default function ConfigPanel({ config, assemblyConfig, assemblyControls, 
                 <select disabled={isReadOnly} value={gate.gateType} onChange={(e) => { 
                   const nType = e.target.value as GateType;
                   let nWidth = gate.width;
-                  if (nType === 'sectional' && nWidth < 300) nWidth = 300;
-                  if (nType === 'up-and-over' && nWidth === 300) nWidth = 290;
+                  // Brama segmentowa ma tylko gotowe rozmiary (300/400/500 × 200): najbliższy pasujący.
+                  if (nType === 'sectional') nWidth = nWidth <= 350 ? 300 : nWidth <= 450 ? 400 : 500;
                   setSelectedWall(gate.wall);
-                  updateElement(gate.id, { gateType: nType, width: nWidth, height: 200, isOpen: false, hasDoor: false }); 
+                  updateElement(gate.id, nType === 'sectional'
+                    ? { gateType: nType, width: nWidth, height: 200, clearanceHeight: 190, isOpen: false, hasDoor: false }
+                    : { gateType: nType, isOpen: false, hasDoor: false }); 
                 }} className="text-sm border-zinc-300 rounded-lg p-1 bg-zinc-50 text-zinc-900 font-bold disabled:opacity-80">
                   <option value="up-and-over">Uchylna</option>
                   <option value="sectional">Segmentowa</option>
@@ -570,6 +575,15 @@ export default function ConfigPanel({ config, assemblyConfig, assemblyControls, 
                 <label className="text-[10px] font-bold uppercase text-zinc-600">Od posadzki (cm)<input type="number" min={0} max={Math.max(0, config.height - gate.height)} value={gate.y} onChange={event => updateElement(gate.id, { y: Number(event.target.value) })} className="mt-1 w-full rounded-lg border border-zinc-300 bg-white px-3 py-2 text-sm font-bold" /></label>
                 <p className="col-span-2 text-[10px] text-zinc-600">Do prawej krawędzi: <strong>{Math.max(0, Math.round(gateWallWidth - left - gate.width))} cm</strong></p>
               </div>;
+            })() : gate.gateType !== 'sectional' ? (() => {
+              // Bramy uchylne i dwuskrzydłowe: dowolny wymiar. Segmentowe to gotowe rozmiary (lista niżej).
+              const gateWallWidth = gate.wall === 'front' || gate.wall === 'back' ? config.width : config.length;
+              return <div className="mb-2 grid grid-cols-2 gap-4">
+                <DimensionField label="Szer. (cm)" value={gate.width} min={150} max={Math.min(600, gateWallWidth - 10)} disabled={isReadOnly}
+                  onCommit={width => updateElement(gate.id, { width })} />
+                <DimensionField label="Wys. (cm)" value={gate.height} min={180} max={Math.max(180, config.height - 5)} disabled={isReadOnly}
+                  onCommit={height => updateElement(gate.id, { height, clearanceHeight: height - 10 })} />
+              </div>;
             })() : <div className="mb-2">
                 <label className="text-[10px] text-zinc-500 font-bold uppercase mb-1 block">Wymiar Bramy (Wys x Szer)</label>
                 <select 
@@ -586,25 +600,6 @@ export default function ConfigPanel({ config, assemblyConfig, assemblyControls, 
                     const gateWallWidth = gate.wall === 'front' || gate.wall === 'back' ? config.width : config.length;
                     const availableWidth = gateWallWidth - 10 - otherGatesWidth;
                     
-                    if (gate.gateType === 'up-and-over') {
-                      return (
-                        <>
-                          <option value="200x200" disabled={200 > availableWidth}>Wys: 200 x Szer: 200 cm</option>
-                          <option value="290x200" disabled={290 > availableWidth}>Wys: 200 x Szer: 290 cm</option>
-                          {gate.width === 300 && <option value="300x200">Wys: 200 x Szer: 300 cm (zapisany projekt)</option>}
-                          <option value="400x200" disabled={400 > availableWidth}>Wys: 200 x Szer: 400 cm</option>
-                          <option value="500x200" disabled={500 > availableWidth}>Wys: 200 x Szer: 500 cm</option>
-                        </>
-                      );
-                    } else if (gate.gateType === 'swing') {
-                      return (
-                        <>
-                          <option value="200x200" disabled={200 > availableWidth}>Wys: 200 x Szer: 200 cm</option>
-                          <option value="300x200" disabled={300 > availableWidth}>Wys: 200 x Szer: 300 cm</option>
-                          <option value="400x200" disabled={400 > availableWidth}>Wys: 200 x Szer: 400 cm</option>
-                        </>
-                      );
-                    } else {
                       return (
                         <>
                           <option value="300x200" disabled={300 > availableWidth}>Wys: 200 x Szer: 300 cm</option>
@@ -612,7 +607,6 @@ export default function ConfigPanel({ config, assemblyConfig, assemblyControls, 
                           <option value="500x200" disabled={500 > availableWidth}>Wys: 200 x Szer: 500 cm</option>
                         </>
                       );
-                    }
                   })()}
                 </select>
               </div>}
@@ -738,29 +732,11 @@ export default function ConfigPanel({ config, assemblyConfig, assemblyControls, 
 
                   <div className="space-y-4">
                   {!isOfferMode && (el.type === 'window' || el.type === 'pvc-window') ? (
-                      <div className="mb-2">
-                        <label className="text-[10px] text-zinc-500 font-bold uppercase mb-1 block">Wymiar Okna (Wys x Szer)</label>
-                        <select 
-                          disabled={isReadOnly}
-                          value={`${el.width}x${el.height}`}
-                          onChange={(e) => { 
-                            const [w, h] = e.target.value.split('x').map(Number); 
-                            updateElement(el.id, { width: w, height: h }); 
-                          }}
-                          className="w-full border-zinc-300 rounded-lg p-2 text-sm bg-zinc-50 text-zinc-900 font-bold disabled:opacity-80 focus:ring-2 focus:ring-[var(--theme)]"
-                        >
-                          {(() => {
-                            const otherElemsWidth = config.elements.filter(e => e.wall === el.wall && e.id !== el.id).reduce((sum, e) => sum + e.width + 20, 0);
-                            const availableWidth = wallW - otherElemsWidth;
-                            return (
-                              <>
-                                <option value="80x60" disabled={availableWidth < 80 + 20 || config.height < 60 + 20}>Wys: 60 x Szer: 80 cm</option>
-                                <option value="40x180" disabled={availableWidth < 40 + 20 || config.height < 180 + 20}>Wys: 180 x Szer: 40 cm</option>
-                                <option value="60x180" disabled={availableWidth < 60 + 20 || config.height < 180 + 20}>Wys: 180 x Szer: 60 cm</option>
-                              </>
-                            );
-                          })()}
-                        </select>
+                      <div className="mb-2 grid grid-cols-2 gap-4">
+                        <DimensionField label="Szer. (cm)" value={el.width} min={30} max={Math.min(250, wallW - 20)} disabled={isReadOnly}
+                          onCommit={width => updateElement(el.id, { width })} />
+                        <DimensionField label="Wys. (cm)" value={el.height} min={30} max={Math.max(30, config.height - 20)} disabled={isReadOnly}
+                          onCommit={height => updateElement(el.id, { height })} />
                       </div>
                     ) : !isOfferMode && el.type === 'skylight' ? (
                        <div className="mb-2">
@@ -770,20 +746,12 @@ export default function ConfigPanel({ config, assemblyConfig, assemblyControls, 
                        </div>
                     ) : (
                       <div className="grid grid-cols-2 gap-4 mb-2">
-                        <div>
-                          <div className="flex justify-between items-center mb-1">
-                            <label className="text-[10px] text-zinc-500 font-bold uppercase truncate pr-1">Szer. (cm)</label>
-                            <input type="number" disabled={isReadOnly} value={el.width} onChange={(e) => updateElement(el.id, { width: Number(e.target.value) })} className="w-16 border border-zinc-300 p-1 rounded text-xs bg-zinc-50 focus:bg-white focus:border-[var(--theme)] outline-none text-right disabled:opacity-80 disabled:cursor-not-allowed" />
-                          </div>
-                          {!isReadOnly && <input type="range" min={20} max={wallW} step={1} value={el.width} onChange={(e) => updateElement(el.id, { width: Number(e.target.value) })} className="w-full" style={{accentColor: 'var(--theme)'}} />}
-                        </div>
-                        <div>
-                          <div className="flex justify-between items-center mb-1">
-                            <label className="text-[10px] text-zinc-500 font-bold uppercase truncate pr-1">Wys. (cm)</label>
-                            <input type="number" disabled={isReadOnly} value={el.height} onChange={(e) => updateElement(el.id, { height: Number(e.target.value) })} className="w-16 border border-zinc-300 p-1 rounded text-xs bg-zinc-50 focus:bg-white focus:border-[var(--theme)] outline-none text-right disabled:opacity-80 disabled:cursor-not-allowed" />
-                          </div>
-                          {!isReadOnly && <input type="range" min={20} max={config.height} step={1} value={el.height} onChange={(e) => updateElement(el.id, { height: Number(e.target.value) })} className="w-full" style={{accentColor: 'var(--theme)'}} />}
-                        </div>
+                        <DimensionField label="Szer. (cm)" value={el.width} disabled={isReadOnly}
+                          min={el.type === 'door' && !isOfferMode ? 60 : 20} max={el.type === 'door' && !isOfferMode ? Math.min(160, wallW - 20) : wallW}
+                          onCommit={width => updateElement(el.id, { width })} />
+                        <DimensionField label="Wys. (cm)" value={el.height} disabled={isReadOnly}
+                          min={el.type === 'door' && !isOfferMode ? 150 : 20} max={Math.max(150, config.height - (el.type === 'door' ? 5 : 0))}
+                          onCommit={height => updateElement(el.id, { height })} />
                       </div>
                     )}
 
