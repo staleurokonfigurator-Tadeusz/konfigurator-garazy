@@ -69,3 +69,24 @@ test('Winchester jasny counts as a wood colour in pricing (same surcharge as oth
   assert.ok(winchester > pricing.calculateGaragePrice(plain, appData));
   assert.equal(winchester, oak);
 });
+
+test('custom opening sizes: catalogue sizes priced as before, custom ones like the nearest larger size', () => {
+  const pricingData = { sqm_dual_v: 100, sqm_single_v: 100, gate_up_2x2: 2000, gate_up_3x2: 3000, gate_up_4x2: 4000, gate_up_5x2: 5000,
+    win_80x60: 300, win_40x180: 450, win_60x180: 500, gate_double_3x2: 3500, gate_double_4x2: 4500 };
+  const appData = { baseConfig: { w: 300, l: 500, h: 210, p: 5000 }, pricing: pricingData, addons: [], colors: [] };
+  const plain = { ...base, wallColor: 'x', roofColor: 'x', gateColor: 'x', doorColor: 'x', windowColor: 'x', cornerFlashingColor: 'x', roofFlashingColor: 'x', gutterColor: 'x', gutters: false, removeFoil: false, extraOptions: [], elements: [] };
+  const priceOf = elements => pricing.calculateGaragePrice({ ...plain, elements }, appData);
+  const empty = priceOf([]);
+  const gate = (width, gateType = 'up-and-over') => ({ id: 'g', type: 'gate', wall: 'front', x: 0, y: 0, width, height: 200, gateType });
+  assert.equal(priceOf([gate(290)]) - empty, 3000);
+  assert.equal(priceOf([gate(400)]) - empty, 4000);
+  assert.equal(priceOf([gate(250)]) - empty, 3000);
+  assert.equal(priceOf([gate(350)]) - empty, 4000);
+  const win = (width, height) => ({ id: 'w', type: 'window', wall: 'left', x: 0, y: 100, width, height });
+  assert.equal(priceOf([win(80, 60)]) - empty, 300);
+  assert.equal(priceOf([win(60, 180)]) - empty, 500);
+  assert.equal(priceOf([win(70, 50)]) - empty, 300);
+  assert.equal(priceOf([win(120, 120)]) - empty, 500);
+  assert.equal(pricing.isStandardOpeningSize(win(80, 60)), true);
+  assert.equal(pricing.isStandardOpeningSize(win(70, 50)), false);
+});
