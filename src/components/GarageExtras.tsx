@@ -9,6 +9,7 @@ import { CAR_SPECS, GARAGE_PRESETS, getCarFit, getGarageFacts, type CarType, typ
 import { buildShareUrl, encodeShareConfig } from '@/lib/projectShare';
 import { getAssemblyLayout } from '@/lib/garageAssembly';
 import { getCarportLayout } from '@/lib/garageExtras';
+import { legalUrls } from '@/lib/legalLinks';
 import { calculateFoundation, DEFAULT_FOUNDATION, foundationShoppingList, type FoundationOptions } from '@/lib/foundation';
 
 /* ------------------------------------------------------------------ */
@@ -481,7 +482,7 @@ export function QuoteDialog({ state, draft, setDraft, onSubmit, onClose }: {
       <input tabIndex={-1} autoComplete="off" aria-hidden="true" value={draft.website} onChange={set('website')} className="absolute -left-[9999px] h-0 w-0 opacity-0" />
       <label className={`flex items-start gap-2.5 rounded-xl p-2 text-xs text-zinc-600 ${touched && missing.consent ? 'bg-red-50' : ''}`}>
         <input type="checkbox" checked={draft.consent} onChange={event => setDraft({ ...draft, consent: event.target.checked })} className="mt-0.5 h-4 w-4 shrink-0 rounded border-zinc-300 text-[var(--theme)]" />
-        <span>Wyrażam zgodę na przetwarzanie moich danych w celu przygotowania wyceny i kontaktu w tej sprawie. Administratorem danych jest E-PROM Sp. z o.o. Szczegóły w <a href="/polityka-prywatnosci" target="_blank" rel="noopener" className="font-bold text-[var(--theme)] underline">polityce prywatności</a>. *</span>
+        <span>Wyrażam zgodę na przetwarzanie moich danych w celu przygotowania wyceny i kontaktu w tej sprawie. Administratorem danych jest E-PROM Sp. z o.o. Szczegóły w <a href={legalUrls().privacy} target="_blank" rel="noopener" className="font-bold text-[var(--theme)] underline">polityce prywatności</a>. *</span>
       </label>
       {touched && !valid && <p className="text-xs font-semibold text-red-600">Uzupełnij zaznaczone pola{missing.postalCode && draft.postalCode ? ' (kod pocztowy w formacie 00-000)' : ''}.</p>}
       <button type="submit" className="flex w-full items-center justify-center gap-2 rounded-xl bg-[var(--theme)] py-3.5 text-sm font-black uppercase text-white shadow-sm hover:brightness-110">Wyślij zapytanie</button>

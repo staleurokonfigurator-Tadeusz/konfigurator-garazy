@@ -1,21 +1,21 @@
 "use client";
 
-import { useMemo, useState, useEffect } from 'react';
-import { GarageConfig } from '@/types';
+import type { ColorOption, GarageConfig } from '@/types';
 import * as THREE from 'three';
 import { ContactShadows, useTexture } from '@react-three/drei';
-import { isWoodColor, localWoodTexture, WOOD_NORMAL_TEXTURE } from '@/lib/woodTextures';
+import { isWoodColor, WOOD_NORMAL_TEXTURE } from '@/lib/woodTextures';
+import { useWoodTexture } from '@/lib/useWoodTexture';
 import LightweightEnvironment from './LightweightEnvironment';
 
 interface CarportModelProps {
   config: GarageConfig;
-  colors?: any[];
+  colors?: ColorOption[];
 }
 
-function resolveColor(colorId: string | undefined, colors: any[] = []): { hex: string; isWood: boolean; textureUrl: string } {
+function resolveColor(colorId: string | undefined, colors: ColorOption[] = []): { hex: string; isWood: boolean; textureUrl: string } {
   if (!colorId) return { hex: '#d4d4d4', isWood: false, textureUrl: '' };
   if (colorId.startsWith('#')) return { hex: colorId, isWood: false, textureUrl: '' };
-  const found = (colors || []).find((c: any) => c.id === colorId);
+  const found = (colors || []).find(c => c.id === colorId);
   if (!found) return { hex: '#d4d4d4', isWood: false, textureUrl: '' };
   return {
     hex: found.hex || '#d4d4d4',
@@ -36,22 +36,7 @@ export default function CarportModel({ config, colors = [] }: CarportModelProps)
   const [trapezTex] = useTexture(['/textures/trapez.webp']);
   const [woodNormal] = useTexture([WOOD_NORMAL_TEXTURE]);
 
-  const [dynamicWoodColor, setDynamicWoodColor] = useState<THREE.Texture | null>(null);
-
-  useEffect(() => {
-    const wallColorData = colors.find((c: any) => c.id === config.wallColor);
-    if (isWoodColor(wallColorData)) {
-      const loader = new THREE.TextureLoader();
-      loader.load(localWoodTexture(wallColorData), (tex) => {
-        tex.wrapS = tex.wrapT = THREE.RepeatWrapping;
-        tex.colorSpace = THREE.SRGBColorSpace;
-        tex.repeat.set(0.65, 0.65);
-        setDynamicWoodColor(tex);
-      });
-    } else {
-      setDynamicWoodColor(null);
-    }
-  }, [colors, config.wallColor]);
+  const dynamicWoodColor = useWoodTexture(colors.find(c => c.id === config.wallColor));
 
   const showGutters = config.extraOptions?.includes('gutters') ?? config.gutters;
   const showRoofFlashings = config.extraOptions?.includes('roofFlashings');

@@ -1,21 +1,21 @@
 "use client";
 
-import { useMemo, useState, useEffect } from 'react';
-import { GarageConfig } from '@/types';
+import type { ColorOption, GarageConfig } from '@/types';
 import * as THREE from 'three';
 import { ContactShadows, useTexture } from '@react-three/drei';
-import { isWoodColor, localWoodTexture, WOOD_NORMAL_TEXTURE } from '@/lib/woodTextures';
+import { isWoodColor } from '@/lib/woodTextures';
+import { useWoodTexture } from '@/lib/useWoodTexture';
 import LightweightEnvironment from './LightweightEnvironment';
 
 interface PergolaModelProps {
   config: GarageConfig;
-  colors?: any[];
+  colors?: ColorOption[];
 }
 
-function resolveColor(colorId: string | undefined, colors: any[] = []): { hex: string; isWood: boolean; textureUrl: string } {
+function resolveColor(colorId: string | undefined, colors: ColorOption[] = []): { hex: string; isWood: boolean; textureUrl: string } {
   if (!colorId) return { hex: '#d4d4d4', isWood: false, textureUrl: '' };
   if (colorId.startsWith('#')) return { hex: colorId, isWood: false, textureUrl: '' };
-  const found = (colors || []).find((c: any) => c.id === colorId);
+  const found = (colors || []).find(c => c.id === colorId);
   if (!found) return { hex: '#d4d4d4', isWood: false, textureUrl: '' };
   return {
     hex: found.hex || '#d4d4d4',
@@ -33,41 +33,10 @@ export default function PergolaModel({ config, colors = [] }: PergolaModelProps)
   const modulesCount = config.modulesCount || 1;
 
   const [trapezTex] = useTexture(['/textures/trapez.webp']);
-  const [woodNormal] = useTexture([WOOD_NORMAL_TEXTURE]);
 
-  // Kolor konstrukcji
-  const [dynamicStructColor, setDynamicStructColor] = useState<THREE.Texture | null>(null);
-  // Kolor lameli
-  const [dynamicLamellaColor, setDynamicLamellaColor] = useState<THREE.Texture | null>(null);
-
-  useEffect(() => {
-    const structColorData = colors.find((c: any) => c.id === config.wallColor);
-    const lamellaColorData = colors.find((c: any) => c.id === config.roofColor);
-
-    const loader = new THREE.TextureLoader();
-
-    if (isWoodColor(structColorData)) {
-      loader.load(localWoodTexture(structColorData), (tex) => {
-        tex.wrapS = tex.wrapT = THREE.RepeatWrapping;
-        tex.colorSpace = THREE.SRGBColorSpace;
-        tex.repeat.set(0.65, 0.65);
-        setDynamicStructColor(tex);
-      });
-    } else {
-      setDynamicStructColor(null);
-    }
-
-    if (isWoodColor(lamellaColorData)) {
-      loader.load(localWoodTexture(lamellaColorData), (tex) => {
-        tex.wrapS = tex.wrapT = THREE.RepeatWrapping;
-        tex.colorSpace = THREE.SRGBColorSpace;
-        tex.repeat.set(0.65, 0.65);
-        setDynamicLamellaColor(tex);
-      });
-    } else {
-      setDynamicLamellaColor(null);
-    }
-  }, [colors, config.wallColor, config.roofColor]);
+  // Dekory drewnopodobne konstrukcji i lameli
+  const dynamicStructColor = useWoodTexture(colors.find(c => c.id === config.wallColor));
+  const dynamicLamellaColor = useWoodTexture(colors.find(c => c.id === config.roofColor));
 
   // --- MATERIAŁY ---
   const { hex: structHex, isWood: isStructWood } = resolveColor(config.wallColor, colors);

@@ -1,8 +1,9 @@
 "use client";
 
-import { GarageConfig, RoofType, WallFace, GarageElement, GateType, SheetProfile, CarportFace } from '@/types';
+import { GarageConfig, RoofType, WallFace, GarageElement, GateType, SheetProfile, CarportFace, type AppData, type AddonOption, type ColorOption } from '@/types';
 import { Home, Maximize, PaintBucket, Plus, Trash2, BoxSelect, Layers, ChevronDown, Edit2, Settings, Smartphone, Eye, FileText, Mail } from 'lucide-react';
-import { isAddonAvailable, isReinforcedFrameAddon, cleanUnavailableOptions, updateGarageElement } from '@/lib/garageOptions';
+import { isAddonAvailable, isReinforcedFrameAddon, cleanUnavailableOptions, findOpeningConflicts, fitElementsToWalls, updateGarageElement } from '@/lib/garageOptions';
+import { groupColors } from '@/lib/colorGroups';
 import { v4 as uuidv4 } from 'uuid';
 import React, { useMemo, useState, Dispatch, SetStateAction } from 'react';
 import dynamic from 'next/dynamic';
@@ -30,7 +31,7 @@ interface ConfigPanelProps {
   setConfig: Dispatch<SetStateAction<GarageConfig>>;
   selectedWall: WallFace;
   setSelectedWall: Dispatch<SetStateAction<WallFace>>;
-  appData: any;
+  appData: AppData | null;
   isGeneratingAR?: boolean;
   setIsGeneratingAR?: Dispatch<SetStateAction<boolean>>;
   isReadOnly?: boolean; 
@@ -69,34 +70,25 @@ export default function ConfigPanel({ config, assemblyConfig, assemblyControls, 
   const [elementError, setElementError] = useState('');
   const [region, setRegion] = useState('');
   const [isProcessing, setIsProcessing] = useState(false);
+  const [checkoutError, setCheckoutError] = useState('');
   const [isOfferOpen, setIsOfferOpen] = useState(false);
   
   const pricing = appData?.pricing || {};
   const isPir = isPirGarage(config);
   const pirPricePerM2 = getPirPricePerM2(pricing.sqm_pir_v);
-  const customAddons = appData?.addons || [];
-  const dbColors = appData?.colors || [];
+  const customAddons: AddonOption[] = useMemo(() => appData?.addons || [], [appData]);
+  const dbColors: ColorOption[] = useMemo(() => appData?.colors || [], [appData]);
 
-  const groupedColors = useMemo(() => {
-    const groups: Record<string, any[]> = {};
-    dbColors.forEach((c: any) => {
-      const groupName = c.type ? c.type.trim() : 'Inne';
-      if (!groups[groupName]) {
-        groups[groupName] = [];
-      }
-      groups[groupName].push(c);
-    });
-    return groups;
-  }, [dbColors]);
+  const groupedColors = useMemo(() => groupColors(dbColors, appData?.colorGroupsOrder), [dbColors, appData]);
 
-  const getColorData = (id: string) => {
-    const found = dbColors.find((c: any) => c.id === id);
+  const getColorData = (id: string): ColorOption => {
+    const found = dbColors.find(c => c.id === id);
     if (found) return found;
     if (id?.startsWith('#')) return { id, hex: id, label: id.toUpperCase(), texture: '' };
     return { id, hex: '#d4d4d4', label: 'Brak danych', texture: '' };
   };
 
-  const safeNum = (val: any) => {
+  const safeNum = (val: unknown) => {
     const num = Number(val);
     return isNaN(num) ? 0 : num;
   };
@@ -112,7 +104,9 @@ export default function ConfigPanel({ config, assemblyConfig, assemblyControls, 
   const updateConfig = <K extends keyof GarageConfig>(key: K, value: GarageConfig[K]) => {
     if (isReadOnly) return;
     setConfig(prev => {
-      const next = { ...prev, [key]: value };
+      let next = { ...prev, [key]: value };
+      // Po zmianie wymiarów garażu otwory muszą nadal mieścić się na ścianach.
+      if (key === 'width' || key === 'length' || key === 'height') next = fitElementsToWalls(next);
       // Drzwi domyślnie mają takie samo przetłoczenie jak ściany.
       if (key === 'wallProfile') next.doorProfile = value as GarageConfig['doorProfile'];
       if (key === 'buildingMaterial' && value === 'pir') {
@@ -169,49 +163,62 @@ export default function ConfigPanel({ config, assemblyConfig, assemblyControls, 
       // Kolor wspólny ustawia wszystkie bramy naraz.
       setConfig(prev => ({ ...prev, gateColor: colorId, elements: prev.elements.map(element => ({ ...element, color: undefined })) }));
     } else {
-      updateConfig(activeColorEdit as keyof GarageConfig, colorId as any);
+      setConfig(prev => ({ ...prev, [activeColorEdit]: colorId }));
     }
     setActiveColorEdit(null);
   };
 
-  const addElement = (type: GarageElement['type'], wall: WallFace = selectedWall) => {
-    if (isReadOnly) return;
-    let width = 80, height = 60; 
+  // Nowy otwór w wolnym miejscu ściany (null, gdy się nie mieści).
+  const placeNewElement = (base: GarageConfig, type: GarageElement['type'], wall: WallFace): GarageConfig | null => {
+    let width = 80, height = 60;
     if (type === 'gate') { width = 200; height = 200; }
     if (type === 'door') { width = 100; height = 200; }
     if (type === 'skylight') { width = 100; height = 30; }
+    // Brama i drzwi nie mogą być wyższe niż ściana (np. przy garażu 200 cm).
+    if (type === 'gate' || type === 'door') height = Math.min(height, base.height - 5);
 
-    const wallWidth = wall === 'front' || wall === 'back' ? config.width : config.length;
-    
+    const wallWidth = wall === 'front' || wall === 'back' ? base.width : base.length;
     let startX = 0;
-    if (wall === 'front' && type !== 'gate') {
-      const hasGates = config.elements.some(e => e.wall === 'front' && e.type === 'gate');
-      if (hasGates) {
-        startX = -(wallWidth / 2) + (width / 2) + 20; 
-      }
+    if (wall === 'front' && type !== 'gate' && base.elements.some(e => e.wall === 'front' && e.type === 'gate')) {
+      startX = -(wallWidth / 2) + (width / 2) + 20;
     }
 
-    const newElement: GarageElement = { 
-      id: uuidv4(), 
-      type, 
-      wall, 
-      x: startX, 
-      y: ['window', 'pvc-window', 'skylight'].includes(type) ? (config.height - height) / 2 : 0, 
-      width, 
-      height, 
-      gateType: type === 'gate' ? 'up-and-over' : undefined, 
-      profile: type === 'gate' ? config.gateProfile : undefined,
-      clearanceHeight: type === 'gate' ? 190 : undefined, 
-      hingeSide: 'left' 
+    const newElement: GarageElement = {
+      id: uuidv4(),
+      type,
+      wall,
+      x: startX,
+      y: ['window', 'pvc-window', 'skylight'].includes(type) ? Math.max(0, (base.height - height) / 2) : 0,
+      width,
+      height,
+      gateType: type === 'gate' ? 'up-and-over' : undefined,
+      profile: type === 'gate' ? base.gateProfile : undefined,
+      clearanceHeight: type === 'gate' ? height - 10 : undefined,
+      hingeSide: 'left'
     };
+    return updateGarageElement({ ...base, elements: [...base.elements, newElement] }, newElement.id, { width, height });
+  };
 
-    const candidate = { ...config, elements: [...config.elements, newElement] };
-    const placed = updateGarageElement(candidate, newElement.id, { width, height });
+  const addElement = (type: GarageElement['type'], wall: WallFace = selectedWall) => {
+    if (isReadOnly) return;
+    const placed = placeNewElement(config, type, wall);
     if (placed) {
       setConfig(cleanUnavailableOptions(placed, customAddons));
       setElementError('');
       setSelectedWall(wall);
     } else { setElementError('Brak miejsca na tej ścianie. Zmień wymiary lub rozmieszczenie otworów.'); }
+  };
+
+  // Szybki wybór liczby bram z przodu: dodaje brakujące bramy jedna po drugiej.
+  const addFrontGates = (count: number) => {
+    if (isReadOnly || count <= 0) return;
+    let next: GarageConfig | null = config;
+    for (let index = 0; index < count && next; index++) next = placeNewElement(next, 'gate', 'front');
+    if (next) {
+      setConfig(cleanUnavailableOptions(next, customAddons));
+      setElementError('');
+      setSelectedWall('front');
+    } else { setElementError('Na przedniej ścianie nie zmieszczą się dwie bramy. Zwiększ szerokość garażu.'); }
   };
 
   const updateElement = (id: string, updates: Partial<GarageElement>) => {
@@ -230,11 +237,16 @@ export default function ConfigPanel({ config, assemblyConfig, assemblyControls, 
   }
   
   const gates = config.elements.filter(e => e.type === 'gate');
+  const conflicts = findOpeningConflicts(config);
   const frontGates = gates.filter(gate => gate.wall === 'front');
 
   const handleCheckout = () => {
     if (isReadOnly || assemblyDisabled) return;
+    if (!isOfferMode && !region) { setCheckoutError('Wybierz województwo, w którym ma stanąć garaż.'); return; }
+    setCheckoutError('');
     setIsProcessing(true);
+    // Gdy sklep nie przekieruje do kasy (np. błąd po stronie WordPressa), przycisk znów działa.
+    window.setTimeout(() => setIsProcessing(false), 15_000);
 
     try {
       let snapshotBase64 = '';
@@ -251,6 +263,7 @@ export default function ConfigPanel({ config, assemblyConfig, assemblyControls, 
         version: WORDPRESS_MESSAGE_VERSION,
         config: orderConfig,
         estimatedPrice: calculatedPrice,
+        region,
         // Pole pozostaje tymczasowo dla zgodności ze starszą wtyczką. Nowa
         // wtyczka MUSI je ignorować i ponownie policzyć cenę po stronie serwera.
         price: calculatedPrice,
@@ -263,14 +276,14 @@ export default function ConfigPanel({ config, assemblyConfig, assemblyControls, 
     }
   };
 
-  const InlineColorSelector = () => (
+  const renderColorSelector = () => (
     <div className="border-t border-zinc-800 bg-zinc-950 p-4 shadow-inner animate-in slide-in-from-top-2 duration-200">
       <div className="space-y-5">
-        {Object.entries(groupedColors).map(([groupName, colors]) => (
+        {groupedColors.map(([groupName, colors]) => (
           <div key={groupName}>
             <h5 className="mb-2 border-b border-zinc-800 pb-2 text-[11px] font-black uppercase tracking-[0.16em] text-zinc-400">{groupName}</h5>
             <div className="grid grid-cols-2 gap-2">
-              {colors.map((c: any) => (
+              {colors.map(c => (
                 <button key={c.id} onClick={() => handleColorSelect(c.id)} className="flex min-h-[58px] min-w-0 items-center gap-2.5 rounded-xl border border-zinc-800 bg-zinc-900/60 px-3 py-2.5 text-left transition-all hover:border-[var(--theme)] hover:bg-zinc-800 focus:outline-none focus:ring-2 focus:ring-[var(--theme)]/40">
                   {c.texture ? (
                     <div className="h-9 w-9 shrink-0 rounded-lg border border-zinc-600 bg-cover bg-center shadow-sm" style={{backgroundImage: `url(${c.texture})`}}></div>
@@ -278,7 +291,7 @@ export default function ConfigPanel({ config, assemblyConfig, assemblyControls, 
                     <div className="h-9 w-9 shrink-0 rounded-lg border border-zinc-600 shadow-sm" style={{backgroundColor: c.hex}}></div>
                   )}
                   <span className="min-w-0 flex-1 break-words text-[11px] font-bold leading-snug text-zinc-200">
-                    {c.label} {showPrices && safeNum(c.price) > 0 ? <span className="mt-1 block font-black text-[var(--theme)]">+{c.price} zł</span> : ''}
+                    {c.label} {showPrices && safeNum(c.price) > 0 ? <span className="mt-1 block font-black text-[var(--theme)]">+{safeNum(c.price)} zł</span> : ''}
                   </span>
                 </button>
               ))}
@@ -340,7 +353,7 @@ export default function ConfigPanel({ config, assemblyConfig, assemblyControls, 
             className="rounded-lg border border-zinc-300 bg-white px-3 py-2 text-xs font-bold text-zinc-700">Przywróć domyślny</button>}
         </>}
       </div>}
-      {activeColorEdit?.startsWith(`slats:${side}:`) && !isReadOnly && <div className="mt-3 overflow-hidden rounded-xl"><InlineColorSelector /></div>}
+      {activeColorEdit?.startsWith(`slats:${side}:`) && !isReadOnly && <div className="mt-3 overflow-hidden rounded-xl">{renderColorSelector()}</div>}
     </div>;
   };
 
@@ -471,7 +484,7 @@ export default function ConfigPanel({ config, assemblyConfig, assemblyControls, 
                   <span className="h-8 w-8 shrink-0 rounded border border-zinc-300" style={{backgroundColor:color.hex,backgroundImage:color.texture ? 'url(' + color.texture + ')' : undefined,backgroundSize:'cover'}} />
                   <span className="min-w-0 flex-1 break-words">Kolor słupów<br/><strong>{color.label}</strong></span><PaintBucket size={18}/>
                 </button>
-                {activeColorEdit === 'carport-' + side && !isReadOnly && <InlineColorSelector />}
+                {activeColorEdit === 'carport-' + side && !isReadOnly && renderColorSelector()}
                 <div>
                   <p className="mb-2 text-xs font-bold uppercase text-zinc-500">Zabudowa ścian (lamele)</p>
                   <div className="grid grid-cols-3 gap-2">
@@ -494,14 +507,17 @@ export default function ConfigPanel({ config, assemblyConfig, assemblyControls, 
           <div className="mb-4 flex flex-wrap justify-between items-center gap-3">
             <span className="text-sm font-medium text-zinc-700">Szybki wybór bram (przód)</span>
             <div className="flex gap-2 bg-white rounded-lg border border-zinc-200 p-1">
-              <button onClick={() => setConfig(prev => ({...prev, elements: prev.elements.filter(e => e.type !== 'gate' || e.wall !== 'front')}))} className={`px-3 py-1 rounded-md text-sm transition-colors ${frontGates.length === 0 ? 'bg-zinc-100 font-bold text-[var(--theme)] shadow-sm' : 'text-zinc-500 hover:bg-zinc-50'}`}>0</button>
-              <button onClick={() => { if (frontGates.length > 1) setConfig(prev => ({ ...prev, elements: prev.elements.filter(element => element.type !== 'gate' || element.wall !== 'front' || element.id === frontGates[0].id) })); if (frontGates.length === 0) addElement('gate', 'front'); }} className={`px-3 py-1 rounded-md text-sm transition-colors ${frontGates.length === 1 ? 'bg-zinc-100 font-bold text-[var(--theme)] shadow-sm' : 'text-zinc-500 hover:bg-zinc-50'}`}>1</button>
-              <button onClick={() => { if (frontGates.length < 2) addElement('gate', 'front'); }} className={`px-3 py-1 rounded-md text-sm transition-colors ${frontGates.length >= 2 ? 'bg-zinc-100 font-bold text-[var(--theme)] shadow-sm' : 'text-zinc-500 hover:bg-zinc-50'}`}>2</button>
+              <button onClick={() => { setElementError(''); setConfig(prev => cleanUnavailableOptions({...prev, elements: prev.elements.filter(e => e.type !== 'gate' || e.wall !== 'front')}, customAddons)); }} className={`px-3 py-1 rounded-md text-sm transition-colors ${frontGates.length === 0 ? 'bg-zinc-100 font-bold text-[var(--theme)] shadow-sm' : 'text-zinc-500 hover:bg-zinc-50'}`}>0</button>
+              <button onClick={() => { if (frontGates.length > 1) setConfig(prev => cleanUnavailableOptions({ ...prev, elements: prev.elements.filter(element => element.type !== 'gate' || element.wall !== 'front' || element.id === frontGates[0].id) }, customAddons)); if (frontGates.length === 0) addElement('gate', 'front'); }} className={`px-3 py-1 rounded-md text-sm transition-colors ${frontGates.length === 1 ? 'bg-zinc-100 font-bold text-[var(--theme)] shadow-sm' : 'text-zinc-500 hover:bg-zinc-50'}`}>1</button>
+              <button onClick={() => addFrontGates(2 - frontGates.length)} className={`px-3 py-1 rounded-md text-sm transition-colors ${frontGates.length >= 2 ? 'bg-zinc-100 font-bold text-[var(--theme)] shadow-sm' : 'text-zinc-500 hover:bg-zinc-50'}`}>2</button>
             </div>
           </div>
         )}
 
         {elementError && <p role="alert" className="mb-3 rounded-lg bg-red-50 p-3 text-sm text-red-800">{elementError}</p>}
+        {conflicts.length > 0 && <p role="alert" className="mb-3 rounded-lg bg-amber-50 p-3 text-sm text-amber-900">
+          {conflicts.length === 1 ? 'Jeden otwór nie mieści się' : `${conflicts.length} otwory nie mieszczą się`} na ścianie przy obecnych wymiarach garażu ({conflicts.map(el => `${el.type === 'gate' ? 'brama' : el.type === 'door' ? 'drzwi' : 'okno'} – ${el.wall === 'front' ? 'przód' : el.wall === 'back' ? 'tył' : el.wall === 'left' ? 'lewa' : 'prawa'}`).join(', ')}). Zwiększ garaż albo usuń lub zmniejsz otwór.
+        </p>}
         {gates.length === 0 && (
           <div className="text-sm text-zinc-400 text-center py-6 bg-white border border-dashed rounded-lg mb-4 flex flex-col items-center justify-center gap-2">
             <BoxSelect size={24} className="opacity-20" />
@@ -560,7 +576,7 @@ export default function ConfigPanel({ config, assemblyConfig, assemblyControls, 
                   {!isReadOnly && <button type="button" aria-label={`Zmień kolor bramy #${i + 1}`} onClick={() => setActiveColorEdit(editing ? null : 'gate:' + gate.id)}
                     className={`grid h-9 w-9 shrink-0 place-items-center rounded-lg border bg-white ${editing ? 'border-[var(--theme)] text-[var(--theme)]' : 'border-zinc-300 text-zinc-600'}`}><PaintBucket size={16} /></button>}
                 </div>
-                {editing && !isReadOnly && <InlineColorSelector />}
+                {editing && !isReadOnly && renderColorSelector()}
               </div>;
             })()}
             {isPir && i === 0 && <p className="mb-3 text-xs font-semibold text-zinc-600">Ta brama jest w cenie PIR. Dodatkowe drzwi i napęd według cennika.</p>}
@@ -711,7 +727,7 @@ export default function ConfigPanel({ config, assemblyConfig, assemblyControls, 
             config.elements.filter(e => e.wall === selectedWall && e.type !== 'gate').map((el, idx) => {
               const wallW = el.wall === 'front' || el.wall === 'back' ? config.width : config.length;
               const maxX = Math.max(0, Math.floor(wallW / 2) - Math.floor(el.width / 2));
-              const maxY = Math.max(0, config.height - el.height);
+              const maxY = Math.max(0, config.height - el.height - 5);
 
               return (
                 <div key={el.id} className={`bg-white p-4 rounded-xl border-2 transition-all shadow-sm relative group ${activeDimId === el.id ? 'border-[var(--theme)]' : 'border-zinc-200'}`}>
@@ -800,7 +816,7 @@ export default function ConfigPanel({ config, assemblyConfig, assemblyControls, 
         <div className="space-y-3">
           <label className={`flex items-center justify-between p-3 rounded-lg border border-zinc-200 hover:bg-zinc-50 transition-colors bg-white shadow-sm ${isReadOnly ? 'cursor-not-allowed opacity-90' : 'cursor-pointer'}`}>
             <div className="flex items-center gap-3">
-              <input type="checkbox" disabled={isReadOnly || isPir || secondaryRoof} checked={!isPir && !!config.extraOptions?.includes('roofTile')} onChange={(e) => { const next = e.target.checked ? [...(config.extraOptions || []), 'roofTile'] : (config.extraOptions || []).filter(x => x !== 'roofTile'); updateConfig('extraOptions' as any, next); }} className="w-5 h-5 rounded border-zinc-300 text-[var(--theme)] focus:ring-[var(--theme)] disabled:opacity-50" />
+              <input type="checkbox" disabled={isReadOnly || isPir || secondaryRoof} checked={!isPir && !!config.extraOptions?.includes('roofTile')} onChange={(e) => { const next = e.target.checked ? [...(config.extraOptions || []), 'roofTile'] : (config.extraOptions || []).filter(x => x !== 'roofTile'); updateConfig('extraOptions', next); }} className="w-5 h-5 rounded border-zinc-300 text-[var(--theme)] focus:ring-[var(--theme)] disabled:opacity-50" />
               <span className="text-sm font-semibold text-zinc-700">Dach: Blachodachówka</span>
             </div>
             <span className="text-xs font-bold text-[var(--theme)] bg-[var(--theme)]/10 px-2 py-1 rounded">
@@ -820,25 +836,25 @@ export default function ConfigPanel({ config, assemblyConfig, assemblyControls, 
 
           <label className={`flex items-center justify-between p-3 rounded-lg border border-zinc-200 hover:bg-zinc-50 transition-colors bg-white shadow-sm ${isReadOnly ? 'cursor-not-allowed opacity-90' : 'cursor-pointer'}`}>
             <div className="flex items-center gap-3">
-              <input type="checkbox" disabled={isReadOnly} checked={config.extraOptions?.includes('cornerFlashings') ?? false} onChange={(e) => { const next = e.target.checked ? [...(config.extraOptions || []), 'cornerFlashings'] : (config.extraOptions || []).filter(x => x !== 'cornerFlashings'); updateConfig('extraOptions' as any, next); }} className="w-5 h-5 rounded border-zinc-300 text-[var(--theme)] focus:ring-[var(--theme)] disabled:opacity-50" />
+              <input type="checkbox" disabled={isReadOnly} checked={config.extraOptions?.includes('cornerFlashings') ?? false} onChange={(e) => { const next = e.target.checked ? [...(config.extraOptions || []), 'cornerFlashings'] : (config.extraOptions || []).filter(x => x !== 'cornerFlashings'); updateConfig('extraOptions', next); }} className="w-5 h-5 rounded border-zinc-300 text-[var(--theme)] focus:ring-[var(--theme)] disabled:opacity-50" />
               <span className="text-sm font-semibold text-zinc-700">Obróbki narożne ściany</span>
             </div>
             <span className="text-xs font-bold text-zinc-500 bg-zinc-100 px-2 py-1 rounded">
-              {!showPrices ? 'Opcja' : pricing.flash_corner_t === 'pct' ? `+${safeNum(pricing.flash_corner_v)}%` : `+${safeNum(pricing.flash_corner_v)} zł`}
+              {!showPrices ? 'Opcja' : pricing.flash_corner_t !== 'fixed' ? `+${safeNum(pricing.flash_corner_v)}%` : `+${safeNum(pricing.flash_corner_v)} zł`}
             </span>
           </label>
 
           <label className={`flex items-center justify-between p-3 rounded-lg border border-zinc-200 hover:bg-zinc-50 transition-colors bg-white shadow-sm ${isReadOnly ? 'cursor-not-allowed opacity-90' : 'cursor-pointer'}`}>
             <div className="flex items-center gap-3">
-              <input type="checkbox" disabled={isReadOnly || secondaryRoof} checked={config.extraOptions?.includes('roofFlashings') ?? false} onChange={(e) => { const next = e.target.checked ? [...(config.extraOptions || []), 'roofFlashings'] : (config.extraOptions || []).filter(x => x !== 'roofFlashings'); updateConfig('extraOptions' as any, next); }} className="w-5 h-5 rounded border-zinc-300 text-[var(--theme)] focus:ring-[var(--theme)] disabled:opacity-50" />
+              <input type="checkbox" disabled={isReadOnly || secondaryRoof} checked={config.extraOptions?.includes('roofFlashings') ?? false} onChange={(e) => { const next = e.target.checked ? [...(config.extraOptions || []), 'roofFlashings'] : (config.extraOptions || []).filter(x => x !== 'roofFlashings'); updateConfig('extraOptions', next); }} className="w-5 h-5 rounded border-zinc-300 text-[var(--theme)] focus:ring-[var(--theme)] disabled:opacity-50" />
               <span className="text-sm font-semibold text-zinc-700">Obróbki krawędzi dachu</span>
             </div>
             <span className="text-xs font-bold text-zinc-500 bg-zinc-100 px-2 py-1 rounded">
-              {!showPrices ? 'Opcja' : pricing.flash_roof_t === 'pct' ? `+${safeNum(pricing.flash_roof_v)}%` : `+${safeNum(pricing.flash_roof_v)} zł`}
+              {!showPrices ? 'Opcja' : pricing.flash_roof_t !== 'fixed' ? `+${safeNum(pricing.flash_roof_v)}%` : `+${safeNum(pricing.flash_roof_v)} zł`}
             </span>
           </label>
 
-          {customAddons.filter((opt: {id: string; label?: string}) => isAddonAvailable(config, opt)).map((opt: any) => {
+          {customAddons.filter(opt => isAddonAvailable(config, opt)).map(opt => {
             const included = isPir && isReinforcedFrameAddon(opt);
             const isActive = included || (config.extraOptions || []).includes(opt.id);
             let priceLabel = `+${safeNum(opt.price)} zł`;
@@ -852,7 +868,7 @@ export default function ConfigPanel({ config, assemblyConfig, assemblyControls, 
             return (
               <label key={opt.id} className={`flex items-center justify-between p-3 rounded-lg border border-zinc-200 hover:bg-zinc-50 transition-colors bg-white shadow-sm ${isReadOnly ? 'cursor-not-allowed opacity-90' : 'cursor-pointer'}`}>
                 <div className="flex items-center gap-3">
-                  <input type="checkbox" disabled={isReadOnly || included} checked={isActive} onChange={(e) => { const next = e.target.checked ? [...(config.extraOptions || []), opt.id] : (config.extraOptions || []).filter(x => x !== opt.id); updateConfig('extraOptions' as any, next); }} className="w-5 h-5 rounded border-zinc-300 text-[var(--theme)] focus:ring-[var(--theme)] disabled:opacity-50" />
+                  <input type="checkbox" disabled={isReadOnly || included} checked={isActive} onChange={(e) => { const next = e.target.checked ? [...(config.extraOptions || []), opt.id] : (config.extraOptions || []).filter(x => x !== opt.id); updateConfig('extraOptions', next); }} className="w-5 h-5 rounded border-zinc-300 text-[var(--theme)] focus:ring-[var(--theme)] disabled:opacity-50" />
                   <span className="text-sm font-semibold text-zinc-700">{opt.label}</span>
                 </div>
                 <span className="text-xs font-bold text-zinc-500 bg-zinc-100 px-2 py-1 rounded">{priceLabel}</span>
@@ -933,7 +949,7 @@ export default function ConfigPanel({ config, assemblyConfig, assemblyControls, 
                         </button>
                     ) : <span />}
                   </div>
-                  {isEditingThis && !isReadOnly && <InlineColorSelector />}
+                  {isEditingThis && !isReadOnly && renderColorSelector()}
                 </React.Fragment>
               );
             })}
@@ -966,7 +982,7 @@ export default function ConfigPanel({ config, assemblyConfig, assemblyControls, 
             <label className="text-sm font-semibold text-zinc-300">Województwo {!isOfferMode && <span className="text-red-500">*</span>}</label>
             <select 
               value={region} 
-              onChange={(e) => setRegion(e.target.value)} 
+              onChange={(e) => { setRegion(e.target.value); setCheckoutError(''); }} 
               className="p-3 rounded-lg text-zinc-900 bg-white border-none outline-none font-medium focus:ring-2" 
               style={{accentColor: 'var(--theme)'}} 
               required={!isOfferMode} 
@@ -976,6 +992,7 @@ export default function ConfigPanel({ config, assemblyConfig, assemblyControls, 
             </select>
           </div>
         )}
+        {checkoutError && <p role="alert" className="mb-4 rounded-lg bg-red-500/15 p-3 text-sm font-semibold text-red-200">{checkoutError}</p>}
         {showPrices ? <div className={`flex justify-between items-end mb-6 ${isReadOnly ? 'pb-0 border-none' : 'pb-4 border-b border-zinc-700'}`}>
           <span className="text-zinc-400 font-medium">Cena całkowita:</span>
           <span className="text-3xl font-extrabold text-[var(--theme)]">{calculatedPrice} zł</span>

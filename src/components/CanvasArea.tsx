@@ -2,7 +2,7 @@
 
 import { Canvas, useThree } from '@react-three/fiber';
 import { CameraControls, ContactShadows, Edges, Html, Line, useTexture } from '@react-three/drei';
-import { GarageConfig, WallFace } from '@/types';
+import { GarageConfig, WallFace, type ColorOption } from '@/types';
 import MiddleCarport from './MiddleCarport';
 import LightweightEnvironment from './LightweightEnvironment';
 import { getAssemblyLayout, getSharedRoofProfile } from '@/lib/garageAssembly';
@@ -26,7 +26,7 @@ interface CanvasAreaProps {
   cameraOverview?: boolean;
   selectedWall: WallFace;
   activeDimId?: string | null;
-  colors?: any[];
+  colors?: ColorOption[];
   isGeneratingAR?: boolean;
   onExportAR?: (url: string) => void;
   /** Podgląd auta w garażu (null – wyłączony). */
@@ -42,7 +42,7 @@ interface CanvasAreaProps {
 }
 
 function CameraRig({ selectedWall, config, activeGarage, activeDimId, overview }: { selectedWall: WallFace; config: GarageConfig; activeGarage: 0 | 1; activeDimId?: string | null; overview: boolean }) {
-  const controlsRef = useRef<any>(null);
+  const controlsRef = useRef<CameraControls>(null);
   const size = useThree(state => state.size);
   const view = getGarageCameraView(config, selectedWall, size.width / Math.max(size.height, 1), activeGarage, activeDimId, overview);
   const layout = getAssemblyLayout(config);

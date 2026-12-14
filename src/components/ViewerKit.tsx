@@ -10,6 +10,7 @@ import { useFrame, useThree } from '@react-three/fiber';
 import { CameraControls, Html, Line, OrthographicCamera, useTexture } from '@react-three/drei';
 import CameraControlsImpl from 'camera-controls';
 import * as THREE from 'three';
+import { legalUrls } from '@/lib/legalLinks';
 import { Box, Camera, Maximize2, Minimize2, MoreHorizontal, Ruler, RotateCw, ShieldCheck, Square } from 'lucide-react';
 
 export type ViewMode = '3d' | '2d';
@@ -316,8 +317,8 @@ export function ViewerShell({ state, setState, children, hideToolbar = false, fi
               className={`flex w-full items-center gap-3 rounded-xl px-3 py-3 text-left text-[15px] font-bold md:py-2.5 md:text-[13px] ${tool.primary ? 'md:hidden' : ''} ${tool.active ? 'bg-zinc-900 text-white' : 'text-zinc-800 hover:bg-zinc-100'}`}>
               <span className="flex h-5 w-5 items-center justify-center">{tool.icon}</span>{tool.label}
             </button>)}
-            <a href="/polityka-prywatnosci" target="_blank" rel="noopener" onClick={() => setMenuOpen(false)} className="mt-1 flex w-full items-center gap-3 rounded-xl border-t border-zinc-100 px-3 py-3 text-left text-[13px] font-semibold text-zinc-500 hover:bg-zinc-100 md:py-2 md:text-[12px]">
-              <span className="flex h-5 w-5 items-center justify-center"><ShieldCheck size={15} /></span>Polityka prywatności i cookies
+            <a href={legalUrls().privacy} target="_blank" rel="noopener" onClick={() => setMenuOpen(false)} className="mt-1 flex w-full items-center gap-3 rounded-xl border-t border-zinc-100 px-3 py-3 text-left text-[13px] font-semibold text-zinc-500 hover:bg-zinc-100 md:py-2 md:text-[12px]">
+              <span className="flex h-5 w-5 items-center justify-center"><ShieldCheck size={15} /></span>Polityka prywatności
             </a>
           </div>}
           {!plan && <button type="button" title="Obracaj model" aria-label="Obracaj model" aria-pressed={state.autoRotate} onClick={() => setState(s => ({ ...s, autoRotate: !s.autoRotate }))} className={`${btn} ${state.autoRotate ? active : idle}`}><RotateCw size={15} /></button>}

@@ -39,6 +39,8 @@ export default function LightweightEnvironment({ intensity = 0.9 }: { intensity?
     const previousEnvironment = scene.environment;
     const previousIntensity = scene.environmentIntensity;
 
+    // Scena three.js jest obiektem zewnętrznym – ustawienie otoczenia to celowa zmiana (z przywróceniem w sprzątaniu).
+    // eslint-disable-next-line react-hooks/immutability
     scene.environment = target.texture;
     scene.environmentIntensity = intensity;
     invalidate();
