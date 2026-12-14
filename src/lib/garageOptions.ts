@@ -2,6 +2,10 @@ import { normalizeSharedRoof } from './garageAssembly';
 import type { GarageConfig, GarageElement } from '@/types';
 import { checkCollision, checkWallBounds, findValidPosition, getElementRect } from './collision';
 
+const WALL_MARGIN = 5;
+const MIN_OPENING_WIDTH: Record<GarageElement['type'], number> = { gate: 150, door: 60, window: 30, 'pvc-window': 30, skylight: 30 };
+const wallLength = (config: Pick<GarageConfig, 'width' | 'length'>, wall: GarageElement['wall']) => wall === 'front' || wall === 'back' ? config.width : config.length;
+
 export interface PricedAddon { id: string; label?: string; type?: string; price?: number }
 
 export function requiresSectionalGate(addon: Pick<PricedAddon, 'id' | 'label'>): boolean {
@@ -79,4 +83,67 @@ export function updateGarageElement(config: GarageConfig, id: string, updates: P
 export function isReinforcedFrameAddon(addon: Pick<PricedAddon, 'id' | 'label'>): boolean {
   const text = (addon.id + ' ' + (addon.label || '')).toLowerCase();
   return /wzmocnion/.test(text) && /60\s*[x×]\s*40/.test(text);
+}
+
+/**
+ * Po zmianie szerokości, długości lub wysokości garażu dopasowuje bramy, drzwi i okna do ścian:
+ * za szerokie lub za wysokie otwory są zmniejszane do wymiaru ściany, a pozostałe przesuwane
+ * do najbliższego wolnego miejsca. Otwór, którego nie da się zmieścić obok innych, zostaje
+ * wewnątrz ściany (nie znika bez wiedzy klienta).
+ */
+export function fitElementsToWalls(config: GarageConfig): GarageConfig {
+  const fitted = placeOnWalls(config);
+  const conflicts = findOpeningConflicts(fitted);
+  if (!conflicts.some(element => element.type === 'gate')) return fitted;
+  // Kilka bram na zbyt wąskiej ścianie: wszystkie bramy tej ściany dostają równą, mniejszą szerokość.
+  const shared = new Map<GarageElement['wall'], number>();
+  new Set(conflicts.filter(element => element.type === 'gate').map(element => element.wall)).forEach(wall => {
+    const wallGates = fitted.elements.filter(element => element.wall === wall && element.type === 'gate');
+    const width = Math.floor((wallLength(config, wall) - 2 * WALL_MARGIN - 5 * (wallGates.length - 1)) / wallGates.length);
+    if (width >= MIN_OPENING_WIDTH.gate) shared.set(wall, width);
+  });
+  if (!shared.size) return fitted;
+  const narrowed = { ...fitted, elements: fitted.elements.map(element => element.type === 'gate' && shared.has(element.wall)
+    ? { ...element, width: Math.min(element.width, shared.get(element.wall)!) } : element) };
+  return placeOnWalls(narrowed);
+}
+
+function placeOnWalls(config: GarageConfig): GarageConfig {
+  let changed = false;
+  const placed: GarageElement[] = [];
+  for (const original of config.elements) {
+    const wall = wallLength(config, original.wall);
+    let element = original;
+    const maxWidth = Math.max(20, wall - 2 * WALL_MARGIN);
+    const maxHeight = Math.max(20, config.height - WALL_MARGIN);
+    if (element.width > maxWidth || element.height > maxHeight) {
+      const height = Math.min(element.height, maxHeight);
+      element = { ...element, width: Math.min(element.width, maxWidth), height,
+        ...(element.type === 'gate' && element.clearanceHeight !== undefined ? { clearanceHeight: Math.min(element.clearanceHeight, height - 10) } : {}) };
+    }
+    const maxY = Math.max(0, config.height - WALL_MARGIN - element.height);
+    const limitX = Math.max(0, wall / 2 - WALL_MARGIN - element.width / 2);
+    const clamped = { x: Math.max(-limitX, Math.min(limitX, element.x)), y: Math.max(0, Math.min(maxY, element.y)) };
+    if (clamped.x !== element.x || clamped.y !== element.y) element = { ...element, ...clamped };
+    let position = findValidPosition(element, placed, wall, config.height);
+    // Brak miejsca obok innych otworów: zmniejszamy otwór (do rozsądnego minimum), aż się zmieści.
+    for (let width = element.width - 10; !position && width >= MIN_OPENING_WIDTH[element.type]; width -= 10) {
+      const smaller = { ...element, width };
+      position = findValidPosition(smaller, placed, wall, config.height);
+      if (position) element = smaller;
+    }
+    if (position && (position.x !== element.x || position.y !== element.y)) element = { ...element, ...position };
+    if (element !== original) changed = true;
+    placed.push(element);
+  }
+  return changed ? { ...config, elements: placed } : config;
+}
+
+/** Otwory, które wychodzą poza ścianę lub nachodzą na inne (np. po zmniejszeniu garażu). */
+export function findOpeningConflicts(config: GarageConfig): GarageElement[] {
+  return config.elements.filter(element => {
+    const rect = getElementRect(element);
+    if (!checkWallBounds(rect, wallLength(config, element.wall), config.height)) return true;
+    return config.elements.some(other => other.id !== element.id && other.wall === element.wall && checkCollision(rect, getElementRect(other)));
+  });
 }

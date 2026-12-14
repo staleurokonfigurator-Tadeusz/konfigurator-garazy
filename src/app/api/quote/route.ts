@@ -22,9 +22,12 @@ const DEFAULT_TO = 'staleurogaraze@gmail.com';
 
 // Prosta ochrona przed zalewem zapytań (w obrębie jednej instancji funkcji).
 const recent = new Map<string, number[]>();
+const WINDOW_MS = 10 * 60_000;
 function tooMany(key: string) {
   const now = Date.now();
-  const list = (recent.get(key) || []).filter(time => now - time < 10 * 60_000);
+  // Usuwamy stare wpisy, żeby mapa nie rosła bez końca przy długo działającej instancji.
+  if (recent.size > 1000) recent.forEach((times, entry) => { if (!times.some(time => now - time < WINDOW_MS)) recent.delete(entry); });
+  const list = (recent.get(key) || []).filter(time => now - time < WINDOW_MS);
   list.push(now);
   recent.set(key, list);
   return list.length > 5;

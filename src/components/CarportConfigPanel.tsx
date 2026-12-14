@@ -1,15 +1,16 @@
 "use client";
 
-import { GarageConfig, RoofType, WallFace } from '@/types';
+import { GarageConfig, RoofType, type AppData, type ColorOption } from '@/types';
 import { Home, Maximize, PaintBucket, Settings, Edit2, ChevronDown } from 'lucide-react';
 import { pricesVisible } from '@/lib/priceVisibility';
 import { useMemo, useState, Dispatch, SetStateAction } from 'react';
+import ProductColorPicker from './ProductColorPicker';
 
 interface ConfigPanelProps {
   onRequestQuote?: () => void;
   config: GarageConfig;
   setConfig: Dispatch<SetStateAction<GarageConfig>>;
-  appData: any;
+  appData: AppData;
 }
 
 function Section({ title, icon, children, defaultOpen = true }: { title: string; icon: React.ReactNode; children: React.ReactNode; defaultOpen?: boolean }) {
@@ -29,14 +30,10 @@ export default function CarportConfigPanel({ config, setConfig, appData, onReque
   const showPrices = pricesVisible(appData);
   const [activeColorEdit, setActiveColorEdit] = useState<string | null>(null);
   
-  const pricing = appData.pricing || {};
-  const dbColors = appData.colors || [];
+  const pricing = useMemo(() => appData.pricing || {}, [appData]);
+  const dbColors: ColorOption[] = useMemo(() => appData.colors || [], [appData]);
 
-  const matColors = dbColors.filter((c: any) => c.type === 'mat');
-  const gladkieColors = dbColors.filter((c: any) => c.type === 'gladkie');
-  const drewnoColors = dbColors.filter((c: any) => c.type === 'drewno');
-
-  const getColorData = (id: string) => dbColors.find((c: any) => c.id === id) || { hex: '#d4d4d4', label: 'Wybierz', texture: '' };
+  const getColorData = (id: string): ColorOption => dbColors.find(c => c.id === id) || { id, hex: '#d4d4d4', label: 'Wybierz', texture: '' };
 
   const calculatedPrice = useMemo(() => {
     let total = Number(appData.baseConfig?.p) || 0; 
@@ -60,62 +57,11 @@ export default function CarportConfigPanel({ config, setConfig, appData, onReque
 
   const handleColorSelect = (colorId: string) => {
     if (activeColorEdit) {
-      updateConfig(activeColorEdit as keyof GarageConfig, colorId as any);
+      setConfig(prev => ({ ...prev, [activeColorEdit]: colorId }));
       setActiveColorEdit(null);
     }
   };
 
-  const ColorSelectionModal = () => (
-    <div className="mt-4 p-4 bg-white border-2 border-zinc-200 rounded-xl shadow-inner">
-      <div className="flex justify-between items-center mb-4 border-b pb-2">
-        <h4 className="font-bold text-zinc-900">Wybierz kolor</h4>
-        <button onClick={() => setActiveColorEdit(null)} className="text-zinc-400 hover:text-red-500 font-bold">✕ Zamknij</button>
-      </div>
-
-      <div className="grid grid-cols-2 gap-6">
-        <div>
-          <h5 className="font-bold text-sm mb-3">Matowe:</h5>
-          <div className="space-y-2">
-            {matColors.map((c: any) => (
-              <button key={c.id} onClick={() => handleColorSelect(c.id)} className="w-full flex items-center gap-3 p-1.5 hover:bg-zinc-100 rounded-lg transition-colors">
-                <div className="w-8 h-8 rounded border shadow-sm" style={{backgroundColor: c.hex}}></div>
-                <span className="text-xs font-medium text-left">{c.label}</span>
-              </button>
-            ))}
-          </div>
-        </div>
-        <div>
-          <h5 className="font-bold text-sm mb-3">Gładkie:</h5>
-          <div className="space-y-2">
-            {gladkieColors.map((c: any) => (
-              <button key={c.id} onClick={() => handleColorSelect(c.id)} className="w-full flex items-center gap-3 p-1.5 hover:bg-zinc-100 rounded-lg transition-colors">
-                <div className="w-8 h-8 rounded border shadow-sm" style={{backgroundColor: c.hex}}></div>
-                <span className="text-xs font-medium text-left">{c.label}</span>
-              </button>
-            ))}
-          </div>
-        </div>
-      </div>
-
-      {drewnoColors.length > 0 && (
-        <div className="mt-6 border-t pt-4">
-          <h5 className="font-bold text-sm mb-3">Drewnopodobne:</h5>
-          <div className="grid grid-cols-2 gap-2">
-            {drewnoColors.map((c: any) => (
-              <button key={c.id} onClick={() => handleColorSelect(c.id)} className="flex items-center gap-3 p-1.5 hover:bg-zinc-100 rounded-lg transition-colors">
-                {c.texture ? (
-                  <div className="w-8 h-8 rounded border shadow-sm bg-cover bg-center" style={{backgroundImage: `url(${c.texture})`}}></div>
-                ) : (
-                  <div className="w-8 h-8 rounded border shadow-sm" style={{backgroundColor: c.hex}}></div>
-                )}
-                <span className="text-xs font-medium text-left">{c.label}</span>
-              </button>
-            ))}
-          </div>
-        </div>
-      )}
-    </div>
-  );
 
   return (
     <div className="space-y-4 pb-12">
@@ -167,12 +113,12 @@ export default function CarportConfigPanel({ config, setConfig, appData, onReque
               <label key={opt.id} className="flex items-center gap-3 cursor-pointer p-3 rounded-lg border border-zinc-200 hover:bg-zinc-50 transition-colors bg-white">
                 <input 
                   type="checkbox" 
-                  checked={isActive} 
+                  checked={Boolean(isActive)} 
                   onChange={(e) => {
                     const next = e.target.checked 
                       ? [...(config.extraOptions || []), opt.id] 
                       : (config.extraOptions || []).filter(x => x !== opt.id);
-                    updateConfig('extraOptions' as any, next);
+                    updateConfig('extraOptions', next);
                   }} 
                   className="w-5 h-5 rounded border-zinc-300 text-[var(--theme)] focus:ring-[var(--theme)]" 
                 />
@@ -220,7 +166,7 @@ export default function CarportConfigPanel({ config, setConfig, appData, onReque
           </div>
         </div>
 
-        {activeColorEdit && <ColorSelectionModal />}
+        {activeColorEdit && <ProductColorPicker colors={dbColors} order={appData.colorGroupsOrder} onSelect={handleColorSelect} onClose={() => setActiveColorEdit(null)} />}
       </Section>
       
       <div className="mt-8 bg-zinc-900 border border-zinc-800 rounded-2xl p-6 shadow-xl text-white">
@@ -228,8 +174,8 @@ export default function CarportConfigPanel({ config, setConfig, appData, onReque
           <span className="text-zinc-400 font-medium">Szacowana Cena:</span>
           <span className="text-3xl font-extrabold text-[var(--theme)]">{calculatedPrice} zł</span>
         </div> : <p className="mb-5 border-b border-zinc-700 pb-4 text-sm leading-relaxed text-zinc-300">Wyślij nam swój projekt – przygotujemy wycenę z montażem i odezwiemy się najszybciej, jak to możliwe.</p>}
-        {showPrices ? <button className="w-full font-bold py-4 px-6 rounded-xl text-lg uppercase transition-all shadow-md bg-[var(--theme)] hover:opacity-90 text-white cursor-pointer">
-          Wybierz Wiatę
+        {showPrices ? <button type="button" onClick={() => onRequestQuote?.()} className="w-full font-bold py-4 px-6 rounded-xl text-lg uppercase transition-all shadow-md bg-[var(--theme)] hover:opacity-90 text-white cursor-pointer">
+          Zapytaj o ofertę
         </button> : <button type="button" onClick={() => onRequestQuote?.()} className="w-full font-black py-4 px-6 rounded-xl text-lg uppercase transition-all shadow-md bg-[var(--theme)] hover:opacity-90 text-white cursor-pointer">
           Poproś o wycenę
         </button>}

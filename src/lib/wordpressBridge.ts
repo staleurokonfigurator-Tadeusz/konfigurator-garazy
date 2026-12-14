@@ -10,6 +10,8 @@ export interface CheckoutMessage {
   estimatedPrice: number;
   price: number;
   thumbnail: string;
+  /** Województwo montażu wybrane przez klienta. */
+  region?: string;
 }
 
 export interface WordPressOfferResult {

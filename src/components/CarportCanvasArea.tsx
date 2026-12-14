@@ -2,7 +2,7 @@
 
 import { Canvas, useThree } from '@react-three/fiber';
 import { CameraControls } from '@react-three/drei';
-import { GarageConfig, WallFace } from '@/types';
+import { GarageConfig, WallFace, type ColorOption } from '@/types';
 import CarportModel from './CarportModel';
 import { Suspense, useEffect, useMemo, useRef } from 'react';
 import * as THREE from 'three';
@@ -12,13 +12,13 @@ import { ProductViewExtras, SimpleGround, ViewerShell, useViewerState } from './
 interface CanvasAreaProps {
   config: GarageConfig;
   selectedWall: WallFace;
-  colors?: any[];
+  colors?: ColorOption[];
   isGeneratingAR?: boolean;
   onExportAR?: (url: string) => void;
 }
 
 function CameraRig({ selectedWall, config }: { selectedWall: WallFace; config: GarageConfig }) {
-  const controlsRef = useRef<any>(null);
+  const controlsRef = useRef<CameraControls>(null);
 
   useEffect(() => {
     if (!controlsRef.current) return;

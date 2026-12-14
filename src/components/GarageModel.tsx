@@ -1,7 +1,7 @@
 "use client";
 
 import { useMemo, useRef, useState, useEffect, useLayoutEffect } from 'react';
-import { GarageConfig, WallFace, SheetProfile } from '@/types';
+import { GarageConfig, WallFace, SheetProfile, type ColorOption, type GarageElement } from '@/types';
 import * as THREE from 'three';
 import WallGeometry from './WallGeometry';
 import { createRoofSheetGeometry } from '@/lib/roofSheetGeometry';
@@ -27,7 +27,7 @@ interface GarageModelProps {
   recessWallsOnly?: boolean;
   sharedRoof?: SharedRoofProfile;
   worldX?: number;
-  colors?: any[];
+  colors?: ColorOption[];
   /** Otwiera wszystkie bramy (przycisk „Otwórz bramy”, podgląd auta). */
   gatesOpen?: boolean;
 }
@@ -122,11 +122,11 @@ function RoofSheetRelief({ width, depth, slopeAxis, position, color, texture, is
   </mesh>;
 }
 
-function resolveColor(colorId: string | undefined, colors: any[] = []): { hex: string; isWood: boolean; textureUrl: string } {
+function resolveColor(colorId: string | undefined, colors: ColorOption[] = []): { hex: string; isWood: boolean; textureUrl: string } {
   const normalizedId = String(colorId || '');
   if (!normalizedId) return { hex: '#d4d4d4', isWood: false, textureUrl: '' };
   if (normalizedId.startsWith('#')) return { hex: normalizedId, isWood: false, textureUrl: '' };
-  const found = (colors || []).find((c: any) => String(c.id) === normalizedId);
+  const found = (colors || []).find(c => String(c.id) === normalizedId);
   if (!found) return { hex: '#d4d4d4', isWood: false, textureUrl: '' };
 
   const hasTexture = Boolean(found.texture && found.texture.trim() !== '');
@@ -150,8 +150,24 @@ function resolveColor(colorId: string | undefined, colors: any[] = []): { hex: s
 
 const PANEL_COUNT = 5;
 
+interface GateSheetMaps {
+  fit(profile: SheetProfile, width: number, height: number): ReturnType<typeof fitSheetProfileMaps>;
+  fitDecor(texture: THREE.Texture | undefined, width: number, height: number): THREE.Texture | undefined;
+}
+interface GateProps {
+  el: GarageElement;
+  woodColor: THREE.Texture;
+  woodNormal: THREE.Texture;
+  woodColorHoriz: THREE.Texture;
+  woodNormalHoriz: THREE.Texture;
+  profileTextures: GateSheetMaps;
+  config: GarageConfig;
+  colors: ColorOption[];
+  loadedTextures: Record<string, THREE.Texture>;
+}
+
 // Mini komponent rysujący drzwi bezpośrednio na skrzydle bramy
-const DoorInGate = ({ xOffset, yOffset, thick, gateMatComponent }: { xOffset: number, yOffset: number, thick: number, gateMatComponent: any }) => (
+const DoorInGate = ({ xOffset, yOffset, thick, gateMatComponent }: { xOffset: number, yOffset: number, thick: number, gateMatComponent: React.ReactNode }) => (
   <group position={[xOffset, yOffset, 0]}>
     <mesh><boxGeometry args={[0.9, 1.9, thick + 0.012]} /><meshStandardMaterial color="#222" roughness={0.8} /></mesh>
     <mesh position={[0,0,0]}><boxGeometry args={[0.84, 1.84, thick + 0.015]} />{gateMatComponent}</mesh>
@@ -161,7 +177,7 @@ const DoorInGate = ({ xOffset, yOffset, thick, gateMatComponent }: { xOffset: nu
   </group>
 );
 
-function SectionalGate({ el, woodColor, woodNormal, woodColorHoriz, woodNormalHoriz, profileTextures, config, colors, loadedTextures }: any) {
+function SectionalGate({ el, woodColor, woodColorHoriz, profileTextures, config, colors, loadedTextures }: GateProps) {
   const groupRef = useRef<THREE.Group>(null);
   const progress = useRef(el.isOpen ? 1 : 0);
   const elW = (el.width || 0) * 0.01; const elH = (el.height || 0) * 0.01; const thick = 0.05; const panelH = elH / PANEL_COUNT;
@@ -211,7 +227,7 @@ function SectionalGate({ el, woodColor, woodNormal, woodColorHoriz, woodNormalHo
   );
 }
 
-function AnimatedGate({ el, woodColor, woodNormal, woodColorHoriz, woodNormalHoriz, profileTextures, config, colors, loadedTextures }: any) {
+function AnimatedGate({ el, woodColor, woodNormal, woodColorHoriz, woodNormalHoriz, profileTextures, config, colors, loadedTextures }: GateProps) {
   const ref = useRef<THREE.Group>(null);
   const elW = (el.width || 0) * 0.01; const elH = (el.height || 0) * 0.01; const thick = 0.05;
   const animState = useRef({ progress: el.isOpen ? 1 : 0 });

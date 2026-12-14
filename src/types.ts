@@ -91,3 +91,39 @@ export interface GarageConfig {
   trashPanelPattern?: TrashPanelPattern;
   trashPanelColors?: Partial<Record<WallFace, string[]>>;
 }
+
+/** Kolor z cennika WordPressa (lub wbudowany w aplikację). */
+export interface ColorOption {
+  id: string;
+  label?: string;
+  /** Grupa kolorów z WordPressa, np. „Mat”, „Połysk”, „Drewnopodobne”. */
+  type?: string;
+  hex?: string;
+  texture?: string;
+  price?: number | string;
+}
+
+/** Dodatek z cennika WordPressa. */
+export interface AddonOption {
+  id: string;
+  label?: string;
+  type?: string;
+  price?: number;
+}
+
+/** Dane przekazywane przez wtyczkę WordPress (init_data). */
+export interface AppData {
+  storeUrl?: string;
+  themeColor?: string;
+  activeType?: string;
+  features?: { showPrices?: boolean; twoGarages?: boolean };
+  baseConfig?: { w?: number; l?: number; h?: number; p?: number };
+  carportConfig?: { w?: number; l?: number; h?: number; p?: number };
+  pergolaConfig?: { w?: number; l?: number; h?: number; p?: number };
+  trashConfig?: { w?: number; l?: number; h?: number; p?: number };
+  pricing?: Record<string, string | number | undefined>;
+  addons?: AddonOption[];
+  colors?: ColorOption[];
+  /** Kolejność grup kolorów ustawiona w WordPressie (lista, tekst lub pusta wartość). */
+  colorGroupsOrder?: string[] | string;
+}
