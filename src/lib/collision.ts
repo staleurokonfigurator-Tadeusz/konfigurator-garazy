@@ -1,4 +1,4 @@
-import { GarageElement, WallFace } from '@/types';
+import { GarageElement } from '@/types';
 
 interface Rect {
   left: number;

@@ -44,7 +44,9 @@ function elementLine(element: GarageElement, colorLabel: (id?: string) => string
   // x to położenie środka otworu względem środka ściany – podajemy odległość od lewego narożnika.
   const wallLength = element.wall === 'front' || element.wall === 'back' ? config.width : config.length;
   const fromLeft = Math.max(0, Math.round(wallLength / 2 + element.x - element.width / 2));
-  const place = element.type === 'skylight' ? 'dach' : `${WALL_NAMES[element.wall] || element.wall}, ${fromLeft} cm od lewego narożnika`;
+  // Świetlik to pas przezierny w ścianie (nie w dachu) – ma położenie jak okno.
+  const height = element.type === 'gate' || element.type === 'door' ? '' : `, ${Math.round(element.y)} cm nad posadzką`;
+  const place = `${WALL_NAMES[element.wall] || element.wall}, ${fromLeft} cm od lewego narożnika${height}`;
   if (element.type === 'gate') {
     const extras = [
       `profil ${profile(element.profile || config.gateProfile)}`,
