@@ -9,8 +9,10 @@ const allowedOrigins = () => new Set(
 
 function resolveWordPressOrigin(value: string | null) {
   const fallback = process.env.WP_URL || 'https://konfigurator.staleuro.pl';
-  const candidate = value ? decodeURIComponent(value) : fallback;
-  const url = new URL(candidate);
+  // searchParams.get() zwraca już zdekodowaną wartość – drugie dekodowanie psuło adresy ze znakiem %.
+  let url: URL;
+  try { url = new URL(value || fallback); }
+  catch { throw new Error('WORDPRESS_URL_INVALID'); }
 
   if (url.protocol !== 'https:' && !(process.env.NODE_ENV === 'development' && url.hostname === 'localhost')) {
     throw new Error('WORDPRESS_PROTOCOL_NOT_ALLOWED');
@@ -45,7 +47,7 @@ export async function GET(request: Request) {
     return NextResponse.json(data);
   } catch (error: unknown) {
     const message = error instanceof Error ? error.message : 'UNKNOWN_ERROR';
-    const status = message.includes('NOT_ALLOWED') ? 403 : 502;
+    const status = message.includes('NOT_ALLOWED') ? 403 : message === 'WORDPRESS_URL_INVALID' ? 400 : 502;
     console.error('Błąd API konfiguracji:', message);
     return NextResponse.json({ error: 'API_FETCH_FAILED' }, { status });
   }
