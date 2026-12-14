@@ -15,6 +15,10 @@ export default function CookieNotice() {
   const [visible, setVisible] = useState(false);
 
   useEffect(() => {
+    // Na stronie WordPress zgody na cookies obsługuje jej własny baner – w osadzonym konfiguratorze nie dublujemy go.
+    let embedded = true;
+    try { embedded = window.self !== window.top; } catch { /* ramka z innej domeny */ }
+    if (embedded) return;
     let seen = false;
     try { seen = window.localStorage.getItem(NOTICE_KEY) === '1'; } catch { /* brak dostępu do pamięci */ }
     if (!seen) {
