@@ -8,7 +8,7 @@ import PergolaConfigPanel from '@/components/PergolaConfigPanel';
 import TrashConfigPanel from '@/components/TrashConfigPanel';
 import { v4 as uuidv4 } from 'uuid';
 import dynamic from 'next/dynamic';
-import { Car, Columns2, DoorOpen, Eye, FileDown, Layers3, Share2, Sparkles, X } from 'lucide-react';
+import { Car, Columns2, DoorOpen, Eye, FileDown, Layers3, Mail, Share2, Sparkles, X } from 'lucide-react';
 import { CarFitBadge, CompareDialog, EMPTY_QUOTE_DRAFT, FoundationDialog, QuickStartCard, QuoteDialog, ShareDialog, VisualizationDialog, type QuoteDraft, type QuoteState, type SavedVariant, type VisualizationState } from '@/components/GarageExtras';
 import { customerRows, quoteSpecRows, type QuoteCustomer } from '@/lib/quoteSummary';
 import { buildShareUrl, encodeShareConfig } from '@/lib/projectShare';
@@ -29,6 +29,8 @@ import CookieNotice from '@/components/CookieNotice';
 import { projectStorageKey, readDraft, writeDraft } from '@/lib/projectStorage';
 import { cleanUnavailableOptions, fitElementsToWalls } from '@/lib/garageOptions';
 import { setLegalSiteOrigin } from '@/lib/legalLinks';
+import { flushAnalytics, initAnalytics, track } from '@/lib/analytics';
+import { setOfferDefaults, setOfferPrefillFromParam } from '@/lib/offerPrefill';
 
 // Element <model-viewer> (web component) – React traktuje go jak zwykły znacznik HTML.
 const ModelViewer = 'model-viewer' as unknown as React.FC<React.HTMLAttributes<HTMLElement> & Record<string, unknown>>;
@@ -118,6 +120,8 @@ export default function Home() {
   const [selectedWall, setSelectedWall] = useState<WallFace>('front');
   const [isCapturingOfferViews, setIsCapturingOfferViews] = useState(false);
   const [activeStep, setActiveStep] = useState(1);
+  // Na telefonie przycisk „Poproś o wycenę” jest przyklejony do dołu, dopóki klient nie dojdzie do końca panelu.
+  const [panelAtEnd, setPanelAtEnd] = useState(false);
   const [isReadOnly, setIsReadOnly] = useState(false);
   const [activeDimId, setActiveDimId] = useState<string | null>(null);
   const [wpAdminUrl, setWpAdminUrl] = useState("");
@@ -178,6 +182,11 @@ export default function Home() {
     const base = { ...FALLBACK_DATA.baseConfig, ...payload.baseConfig };
     payload = { ...payload, baseConfig: { w: Number(base.w) || 300, l: Number(base.l) || 500, h: Number(base.h) || 210, p: Number(base.p) || 0 } };
     setLegalSiteOrigin(storeUrl ? decodeURIComponent(storeUrl) : payload.storeUrl);
+    setOfferDefaults(storeUrl ? decodeURIComponent(storeUrl) : payload.storeUrl);
+    setOfferPrefillFromParam(params.get('offer_customer'));
+    // Statystyki tylko dla klientów (nie w panelu wycen i nie w podglądzie zamówienia).
+    initAnalytics({ enabled: !offerMode && !savedConfigBase64, storeUrl: storeUrl ? decodeURIComponent(storeUrl) : payload.storeUrl });
+    track('open', payload.activeType || 'garage', true);
     // Kolory wbudowane w aplikację (np. Winchester jasny), jeśli WordPress ich jeszcze nie ma.
     // Dekory drewnopodobne bierzemy z plików aplikacji (próbki kolorów działają bez zewnętrznych serwerów i CORS).
     payload = { ...payload, colors: withBuiltInColors(payload.colors || []).map(color => isWoodColor(color) ? { ...color, texture: localWoodTexture(color) || color.texture } : color) } as typeof payload;
@@ -263,11 +272,15 @@ export default function Home() {
     if (arBlobUrl) URL.revokeObjectURL(arBlobUrl);
   }, [arBlobUrl]);
 
+  // Dotarcie do kolejnych kroków konfiguratora (raz na otwarcie) – do statystyk ścieżki klienta.
+  useEffect(() => { track('step', ['dach', 'wymiary', 'bramy', 'opcje'][activeStep - 1] || '', true); }, [activeStep]);
+
   const handleScroll = (e: UIEvent<HTMLDivElement>) => {
     const target = e.currentTarget;
     const scrollableHeight = target.scrollHeight - target.clientHeight;
     if (scrollableHeight <= 0) return;
     const scrollPercentage = target.scrollTop / scrollableHeight;
+    setPanelAtEnd(scrollPercentage > 0.94);
     if (scrollPercentage < 0.20) setActiveStep(1);
     else if (scrollPercentage < 0.45) setActiveStep(2);
     else if (scrollPercentage < 0.70) setActiveStep(3);
@@ -291,6 +304,7 @@ export default function Home() {
       return;
     }
     if (url) {
+      track('ar', '', true);
       setArBlobUrl(previousUrl => {
         if (previousUrl) URL.revokeObjectURL(previousUrl);
         return url;
@@ -320,7 +334,10 @@ export default function Home() {
     catch { return ''; }
   };
   /* Zapytanie o wycenę: formularz → wizualizacja PDF (ujęcia, wymiary, rzuty, specyfikacja) → e-mail. */
-  const openQuote = () => setQuote(current => current?.status === 'sending' ? current : { status: 'form' });
+  const openQuote = () => {
+    track('quote_open', '', true);
+    setQuote(current => current?.status === 'sending' ? current : { status: 'form' });
+  };
   const sendQuote = async () => {
     if (quote?.status === 'sending') return;
     const productType = activeProductType || 'garage';
@@ -328,6 +345,7 @@ export default function Home() {
     const customer: QuoteCustomer = {
       name: quoteDraft.name.trim(), phone: quoteDraft.phone.trim(), email: quoteDraft.email.trim(),
       street: quoteDraft.street.trim(), postalCode: quoteDraft.postalCode.trim(), city: quoteDraft.city.trim(), notes: quoteDraft.notes.trim(),
+      surface: quoteDraft.surface, slab: quoteDraft.slab, installDate: quoteDraft.installDate, smsConsent: quoteDraft.smsConsent,
     };
     const quoteConfig = productType === 'trash' ? { ...config, productType: 'trash' as const } : config;
     const spec = quoteSpecRows(quoteConfig, colorLabel, appData?.addons || []);
@@ -370,6 +388,16 @@ export default function Home() {
       if (!result.ok) throw new Error(result.message || 'Nie udało się wysłać zapytania.');
       setQuote({ status: 'done' });
       setQuoteDraft(EMPTY_QUOTE_DRAFT);
+      // Statystyki: co klienci wybierają w wysłanych zapytaniach (bez danych osobowych).
+      track('quote_sent', productName);
+      track('product', productName);
+      track('size', `${quoteConfig.width} × ${quoteConfig.length} cm`);
+      if (productType === 'garage') {
+        track('roof', ({ 'dual-slope': 'dwuspadowy', 'single-slope': 'jednospadowy', 'flat': 'płaski' } as Record<string, string>)[quoteConfig.roofType] || quoteConfig.roofType);
+        track('color', colorLabel(quoteConfig.wallColor));
+        track('gates', String(quoteConfig.elements.filter(element => element.type === 'gate').length));
+      }
+      flushAnalytics();
     } catch (error) {
       console.error(error);
       setQuote({ status: 'error', message: error instanceof Error && error.message !== 'Scena 3D nie jest gotowa.' ? error.message : 'Nie udało się przygotować zapytania. Spróbuj ponownie.' });
@@ -425,6 +453,7 @@ export default function Home() {
       const colorLabel = (id?: string) => appData?.colors?.find((color: { id: string; label?: string }) => color.id === id)?.label || id || '—';
       const blob = await generateVisualizationPdf(config, shots, { brand: pdfBrand(), colorLabel });
       setVisualization({ status: 'done', mode, done: shots.length, total: shots.length, shots, blob });
+      track('visualization', mode);
     } catch (error) {
       if ((error as Error)?.name === 'AbortError') setVisualization(null);
       else {
@@ -453,6 +482,7 @@ export default function Home() {
   if (!appData) return <div className="flex h-screen items-center justify-center bg-zinc-900"><div className="animate-spin w-10 h-10 border-4 border-orange-500 border-t-transparent rounded-full"></div></div>;
 
   const activeProductType = isOfferMode ? activeOfferProduct : appData?.activeType;
+  const stickyQuote = !isOfferMode && !isReadOnly && !pricesVisible(appData, isOfferMode);
 
   return (
     <>
@@ -549,7 +579,7 @@ export default function Home() {
             </div>
           </div>}
 
-          <div className="flex-1 min-h-0 overflow-y-auto overscroll-contain p-3 md:p-6 custom-scrollbar scroll-smooth" onScroll={handleScroll}>
+          <div className={`flex-1 min-h-0 overflow-y-auto overscroll-contain p-3 md:p-6 custom-scrollbar scroll-smooth ${stickyQuote ? 'pb-24 md:pb-6' : ''}`} onScroll={handleScroll}>
             {activeProductType === 'carport' ? (
               <CarportConfigPanel config={config} setConfig={setConfig} appData={appData} onRequestQuote={openQuote} />
             ) : activeProductType === 'pergola' ? (
@@ -587,6 +617,13 @@ export default function Home() {
             )}
           </div>
 
+          {stickyQuote && !panelAtEnd && !quote && (
+            <div className="pointer-events-none absolute inset-x-0 bottom-0 z-20 bg-gradient-to-t from-white via-white/95 to-white/0 px-3 pb-[max(0.75rem,env(safe-area-inset-bottom))] pt-6 md:hidden">
+              <button type="button" onClick={openQuote} className="pointer-events-auto flex w-full items-center justify-center gap-2 rounded-2xl bg-[var(--theme)] py-3.5 text-sm font-black uppercase tracking-wide text-white shadow-lg shadow-[var(--theme)]/30">
+                <Mail size={18} /> Poproś o wycenę
+              </button>
+            </div>
+          )}
           {isReadOnly && (
             <div className="pt-4 border-t border-zinc-200 bg-white">
               <a href={wpAdminUrl || "#"} className="w-full flex justify-center items-center py-4 font-bold bg-zinc-950 text-white hover:bg-zinc-900 transition-colors">
