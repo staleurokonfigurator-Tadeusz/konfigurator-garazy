@@ -10,6 +10,8 @@ import { buildShareUrl, encodeShareConfig } from '@/lib/projectShare';
 import { getAssemblyLayout } from '@/lib/garageAssembly';
 import { getCarportLayout } from '@/lib/garageExtras';
 import { legalUrls } from '@/lib/legalLinks';
+import { QUOTE_CHOICES } from '@/lib/quoteSummary';
+import { track } from '@/lib/analytics';
 import { calculateFoundation, DEFAULT_FOUNDATION, foundationShoppingList, type FoundationOptions } from '@/lib/foundation';
 
 /* ------------------------------------------------------------------ */
@@ -157,9 +159,11 @@ export function ShareDialog({ config, pageUrl, productType, onClose }: { config:
       document.execCommand('copy');
     }
     setCopied(true);
+    track('share', 'link', true);
     window.setTimeout(() => setCopied(false), 2000);
   };
   const share = async () => {
+    track('share', 'system', true);
     try { await navigator.share({ title: 'Mój projekt garażu', text: 'Zobacz mój projekt garażu', url }); } catch { /* anulowano */ }
   };
   const canShare = typeof navigator !== 'undefined' && typeof navigator.share === 'function';
@@ -416,8 +420,9 @@ export interface QuoteDraft {
   name: string; phone: string; email: string;
   street: string; postalCode: string; city: string;
   notes: string; consent: boolean; website: string;
+  surface: string; slab: string; installDate: string; smsConsent: boolean;
 }
-export const EMPTY_QUOTE_DRAFT: QuoteDraft = { name: '', phone: '', email: '', street: '', postalCode: '', city: '', notes: '', consent: false, website: '' };
+export const EMPTY_QUOTE_DRAFT: QuoteDraft = { name: '', phone: '', email: '', street: '', postalCode: '', city: '', notes: '', consent: false, website: '', surface: '', slab: '', installDate: '', smsConsent: false };
 
 export interface QuoteState {
   status: 'form' | 'sending' | 'done' | 'error';
@@ -454,7 +459,7 @@ export function QuoteDialog({ state, draft, setDraft, onSubmit, onClose }: {
     {state.status === 'done' ? <div className="py-2 text-center">
       <span className="mx-auto mb-3 flex h-14 w-14 items-center justify-center rounded-full bg-emerald-50 text-emerald-600"><Check size={28} /></span>
       <p className="text-base font-black text-zinc-900">Dziękujemy! Zapytanie zostało wysłane.</p>
-      <p className="mt-2 text-sm text-zinc-600">Otrzymaliśmy Twój projekt z wizualizacją i wymiarami. Przygotujemy wycenę i skontaktujemy się telefonicznie lub e-mailem.</p>
+      <p className="mt-2 text-sm text-zinc-600">Otrzymaliśmy Twój projekt z wizualizacją i wymiarami. Na Twój e-mail wysłaliśmy potwierdzenie z wizualizacją. Przygotujemy wycenę i skontaktujemy się telefonicznie lub e-mailem.</p>
       <button type="button" onClick={onClose} className="mt-5 w-full rounded-xl bg-[var(--theme)] py-3 text-sm font-bold text-white">Zamknij</button>
     </div> : busy ? <div className="py-4">
       <div className="mb-3 flex items-center gap-3">
@@ -477,12 +482,31 @@ export function QuoteDialog({ state, draft, setDraft, onSubmit, onClose }: {
         <label className={label}>Kod pocztowy *<input autoComplete="postal-code" inputMode="numeric" placeholder="00-000" value={draft.postalCode} onChange={set('postalCode')} maxLength={6} className={`${field} ${border(missing.postalCode)}`} /></label>
         <label className={label}>Miejscowość *<input autoComplete="address-level2" value={draft.city} onChange={set('city')} maxLength={80} className={`${field} ${border(missing.city)}`} /></label>
       </div>
-      <label className={label}>Uwagi (opcjonalnie)<textarea value={draft.notes} onChange={set('notes')} maxLength={3000} rows={3} placeholder="Np. termin montażu, rodzaj podłoża, dojazd, dodatkowe pytania" className={`${field} border-zinc-300 resize-y`} /></label>
+      <p className="pt-1 text-[11px] font-black uppercase tracking-[0.14em] text-zinc-500">Miejsce i termin (opcjonalnie)</p>
+      <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+        <label className={label}>Rodzaj podłoża<select value={draft.surface} onChange={set('surface')} className={`${field} border-zinc-300`}>
+          <option value="">Wybierz…</option>
+          {Object.entries(QUOTE_CHOICES.surface).map(([value, text]) => <option key={value} value={value}>{text}</option>)}
+        </select></label>
+        <label className={label}>Czy jest wylewka?<select value={draft.slab} onChange={set('slab')} className={`${field} border-zinc-300`}>
+          <option value="">Wybierz…</option>
+          {Object.entries(QUOTE_CHOICES.slab).map(([value, text]) => <option key={value} value={value}>{text}</option>)}
+        </select></label>
+      </div>
+      <label className={label}>Planowany termin montażu<select value={draft.installDate} onChange={set('installDate')} className={`${field} border-zinc-300`}>
+        <option value="">Wybierz…</option>
+        {Object.entries(QUOTE_CHOICES.installDate).map(([value, text]) => <option key={value} value={value}>{text}</option>)}
+      </select></label>
+      <label className={label}>Uwagi (opcjonalnie)<textarea value={draft.notes} onChange={set('notes')} maxLength={3000} rows={3} placeholder="Np. dojazd, wymiary działki, dodatkowe pytania" className={`${field} border-zinc-300 resize-y`} /></label>
       {/* Pole-pułapka na boty – niewidoczne dla ludzi. */}
       <input tabIndex={-1} autoComplete="off" aria-hidden="true" value={draft.website} onChange={set('website')} className="absolute -left-[9999px] h-0 w-0 opacity-0" />
       <label className={`flex items-start gap-2.5 rounded-xl p-2 text-xs text-zinc-600 ${touched && missing.consent ? 'bg-red-50' : ''}`}>
         <input type="checkbox" checked={draft.consent} onChange={event => setDraft({ ...draft, consent: event.target.checked })} className="mt-0.5 h-4 w-4 shrink-0 rounded border-zinc-300 text-[var(--theme)]" />
         <span>Wyrażam zgodę na przetwarzanie moich danych w celu przygotowania wyceny i kontaktu w tej sprawie. Administratorem danych jest E-PROM Sp. z o.o. Szczegóły w <a href={legalUrls().privacy} target="_blank" rel="noopener" className="font-bold text-[var(--theme)] underline">polityce prywatności</a>. *</span>
+      </label>
+      <label className="flex items-start gap-2.5 rounded-xl p-2 text-xs text-zinc-600">
+        <input type="checkbox" checked={draft.smsConsent} onChange={event => setDraft({ ...draft, smsConsent: event.target.checked })} className="mt-0.5 h-4 w-4 shrink-0 rounded border-zinc-300 text-[var(--theme)]" />
+        <span>Zgadzam się na kontakt SMS w sprawie wyceny i terminu montażu (opcjonalnie).</span>
       </label>
       {touched && !valid && <p className="text-xs font-semibold text-red-600">Uzupełnij zaznaczone pola{missing.postalCode && draft.postalCode ? ' (kod pocztowy w formacie 00-000)' : ''}.</p>}
       <button type="submit" className="flex w-full items-center justify-center gap-2 rounded-xl bg-[var(--theme)] py-3.5 text-sm font-black uppercase text-white shadow-sm hover:brightness-110">Wyślij zapytanie</button>

@@ -6,6 +6,7 @@ import type { GarageConfig, ProductType, WallFace } from '@/types';
 import { generateOfferPdf, type OfferCustomer } from '@/lib/offerPdf';
 import { parseManualOfferPrice } from '@/lib/offerPrice';
 import { createOfferInWordPress } from '@/lib/wordpressBridge';
+import { hasOfferPrefill, offerInitialCustomer } from '@/lib/offerPrefill';
 
 interface OfferDialogProps {
   productType?: ProductType;
@@ -28,7 +29,9 @@ const EMPTY_CUSTOMER: OfferCustomer = {
 const wait = (ms: number) => new Promise(resolve => window.setTimeout(resolve, ms));
 
 export default function OfferDialog({ productType = 'garage', config, estimatedPrice, colors, addons = [], selectedWall, setSelectedWall, onClose, storeUrl, requestARExport, onCaptureViewsChange }: OfferDialogProps) {
-  const [customer, setCustomer] = useState<OfferCustomer>(EMPTY_CUSTOMER);
+  // Oferta z zapytania o wycenę: dane klienta przychodzą z panelu zapytań w WordPressie.
+  const [customer, setCustomer] = useState<OfferCustomer>(() => offerInitialCustomer(EMPTY_CUSTOMER));
+  const prefilled = hasOfferPrefill();
   const [generating, setGenerating] = useState(false);
   const [error, setError] = useState('');
   const [useManualPrice,setUseManualPrice] = useState(productType === 'trash');
@@ -119,6 +122,7 @@ export default function OfferDialog({ productType = 'garage', config, estimatedP
             <X size={22} />
           </button>
         </header>
+        {prefilled && <p className="mx-6 mt-4 rounded-xl bg-emerald-50 px-4 py-3 text-sm font-semibold text-emerald-800">Dane klienta i projekt wczytane z zapytania o wycenę – sprawdź je przed wygenerowaniem oferty.</p>}
 
         <div className="grid gap-4 p-4 sm:gap-6 sm:p-6 md:grid-cols-2">
           <label className="text-sm font-bold md:col-span-2">Marka na ofercie

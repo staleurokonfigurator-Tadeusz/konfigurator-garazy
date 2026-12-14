@@ -16,7 +16,22 @@ export interface QuoteCustomer {
   postalCode: string;
   city: string;
   notes?: string;
+  /** Rodzaj podłoża, wylewka i termin – wartości z QUOTE_CHOICES. */
+  surface?: string;
+  slab?: string;
+  installDate?: string;
+  smsConsent?: boolean;
 }
+
+/** Odpowiedzi do wyboru w formularzu wyceny (te same klucze rozpoznaje wtyczka WordPress). */
+export const QUOTE_CHOICES = {
+  surface: { kostka: 'Kostka brukowa', beton: 'Beton / wylewka', grunt: 'Grunt / trawa', kruszywo: 'Tłuczeń / kruszywo', nie_wiem: 'Jeszcze nie wiem' },
+  slab: { jest: 'Tak, jest gotowa wylewka', brak: 'Nie ma – proszę o wycenę fundamentu', nie_wiem: 'Nie wiem' },
+  installDate: { asap: 'Jak najszybciej', '1m': 'W ciągu miesiąca', '1-3m': 'Za 1–3 miesiące', '3m+': 'Za ponad 3 miesiące', nie_wiem: 'Jeszcze nie wiem' },
+} as const;
+
+const choiceLabel = (group: keyof typeof QUOTE_CHOICES, value?: string) =>
+  (value && (QUOTE_CHOICES[group] as Record<string, string>)[value]) || '—';
 
 export const PROFILE_NAMES: Record<string, string> = {
   'pionowe-t7': 'pionowe T-7', 'poziome-t7': 'poziome T-7',
@@ -120,6 +135,9 @@ export function customerRows(customer: QuoteCustomer): [string, string][] {
     ['Telefon', customer.phone],
     ['E-mail', customer.email],
     ['Adres montażu', `${customer.street}, ${customer.postalCode} ${customer.city}`],
+    ['Podłoże', choiceLabel('surface', customer.surface)],
+    ['Wylewka', choiceLabel('slab', customer.slab)],
+    ['Termin montażu', choiceLabel('installDate', customer.installDate)],
     ['Uwagi', customer.notes?.trim() || '—'],
   ];
 }
