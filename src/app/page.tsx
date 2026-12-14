@@ -1,7 +1,7 @@
 "use client";
 
 import React, { useState, UIEvent, useEffect, useRef, useCallback } from 'react';
-import { GarageConfig, ProductType, WallFace } from '@/types';
+import { GarageConfig, ProductType, WallFace, type AppData } from '@/types';
 import ConfigPanel from '@/components/ConfigPanel';
 import CarportConfigPanel from '@/components/CarportConfigPanel';
 import PergolaConfigPanel from '@/components/PergolaConfigPanel';
@@ -19,7 +19,7 @@ import type { CarType } from '@/lib/garagePresets';
 import { decodeShareConfig } from '@/lib/projectShare';
 import { calculateGaragePrice } from '@/lib/garagePricing';
 import { pricesVisible } from '@/lib/priceVisibility';
-import { withBuiltInColors } from '@/lib/woodTextures';
+import { isWoodColor, localWoodTexture, withBuiltInColors } from '@/lib/woodTextures';
 import type { ViewerTool } from '@/components/ViewerKit';
 import Script from 'next/script';
 import AssemblyPanel from '@/components/AssemblyPanel';
@@ -27,9 +27,11 @@ import { standaloneUnit, hasSharedAssemblyRoof, getAssemblyLayout } from '@/lib/
 import ProjectToolbar from '@/components/ProjectToolbar';
 import CookieNotice from '@/components/CookieNotice';
 import { projectStorageKey, readDraft, writeDraft } from '@/lib/projectStorage';
-import { cleanUnavailableOptions } from '@/lib/garageOptions';
+import { cleanUnavailableOptions, fitElementsToWalls } from '@/lib/garageOptions';
+import { setLegalSiteOrigin } from '@/lib/legalLinks';
 
-const ModelViewer = 'model-viewer' as any;
+// Element <model-viewer> (web component) – React traktuje go jak zwykły znacznik HTML.
+const ModelViewer = 'model-viewer' as unknown as React.FC<React.HTMLAttributes<HTMLElement> & Record<string, unknown>>;
 
 const LoadingFallback = () => (
   <div className="flex flex-col items-center justify-center h-full w-full bg-zinc-900 text-[var(--theme,orange)]">
@@ -44,6 +46,15 @@ const PergolaCanvasArea = dynamic(() => import('@/components/PergolaCanvasArea')
 const TrashCanvasArea = dynamic(() => import('@/components/TrashCanvasArea'), { ssr: false, loading: LoadingFallback });
 
 const DEFAULT_RAL_9006_ID = 'ral-9006';
+
+const sleep = (ms: number) => new Promise(resolve => setTimeout(resolve, ms));
+/** Czeka (do 5 s), aż scena 3D zarejestruje funkcję robiącą ujęcia, i daje jej chwilę na ułożenie widoku. */
+async function waitForCapture(ref: { current: VisualizationCaptureFn | null }, settle: boolean) {
+  const started = Date.now();
+  while (!ref.current && Date.now() - started < 5000) await sleep(100);
+  await sleep(settle ? 1500 : 450);
+  return ref.current;
+}
 
 const findRal9006Id = (colors: Array<{ id?: string; label?: string }> = []) => {
   const ral9006 = colors.find(color => `${color.id || ''} ${color.label || ''}`.toLowerCase().includes('9006'));
@@ -82,8 +93,9 @@ const INITIAL_CONFIG: GarageConfig = {
   carportInsertColor: DEFAULT_RAL_9006_ID,
 };
 
+// Dane zapasowe, gdy aplikacja jest otwarta bez WordPressa (np. podgląd na Vercelu).
 const FALLBACK_DATA = {
-  storeUrl: "https://gard-house.pl", themeColor: "#ea580c",
+  storeUrl: "https://konfigurator.staleuro.pl/konfigurator", themeColor: "#dc2626",
   baseConfig: { w: 300, l: 500, h: 210, p: 5000 },
   pricing: { 
     sqm_t: 'fixed', sqm_v: 150, door_t: 'fixed', door_v: 500, window_t: 'fixed', window_v: 300, skylight_t: 'fixed', skylight_v: 150, 
@@ -101,7 +113,7 @@ const CONFIG_STEPS = [
 
 export default function Home() {
   const [config, setConfig] = useState<GarageConfig>(INITIAL_CONFIG);
-  const [appData, setAppData] = useState<any>(null);
+  const [appData, setAppData] = useState<AppData | null>(null);
   const [activeGarage, setActiveGarage] = useState<0 | 1>(0);
   const [selectedWall, setSelectedWall] = useState<WallFace>('front');
   const [isCapturingOfferViews, setIsCapturingOfferViews] = useState(false);
@@ -157,16 +169,21 @@ export default function Home() {
       setWpAdminUrl(`${decodedStoreUrl}/wp-admin/admin.php?page=garage-orders`);
     }
 
-    let payload = FALLBACK_DATA as typeof FALLBACK_DATA & {activeType?: string};
+    let payload = FALLBACK_DATA as AppData;
     if (initDataRaw) {
       try { payload = JSON.parse(decodeURIComponent(escape(window.atob(decodeURIComponent(initDataRaw))))); }
       catch { /* Use standalone defaults if embed data is invalid. */ }
     }
+    // Wymiary bazowe muszą być liczbami – brak ich w danych z WordPressa nie może zatrzymać aplikacji.
+    const base = { ...FALLBACK_DATA.baseConfig, ...payload.baseConfig };
+    payload = { ...payload, baseConfig: { w: Number(base.w) || 300, l: Number(base.l) || 500, h: Number(base.h) || 210, p: Number(base.p) || 0 } };
+    setLegalSiteOrigin(storeUrl ? decodeURIComponent(storeUrl) : payload.storeUrl);
     // Kolory wbudowane w aplikację (np. Winchester jasny), jeśli WordPress ich jeszcze nie ma.
-    payload = { ...payload, colors: withBuiltInColors(payload.colors || []) } as typeof payload;
+    // Dekory drewnopodobne bierzemy z plików aplikacji (próbki kolorów działają bez zewnętrznych serwerów i CORS).
+    payload = { ...payload, colors: withBuiltInColors(payload.colors || []).map(color => isWoodColor(color) ? { ...color, texture: localWoodTexture(color) || color.texture } : color) } as typeof payload;
     setAppData(payload);
     const initial = applyDefaultRal9006({ ...INITIAL_CONFIG,
-      width: payload.baseConfig.w, length: payload.baseConfig.l, height: payload.baseConfig.h,
+      width: payload.baseConfig!.w!, length: payload.baseConfig!.l!, height: payload.baseConfig!.h!,
     }, findRal9006Id(payload.colors));
     initialProject.current = initial;
     // Projekt udostępniony linkiem: wtyczka przekazuje ?projekt= jako share_config.
@@ -174,13 +191,15 @@ export default function Home() {
     if (sharedCode && !savedConfigBase64) {
       setConfig(initial);
       decodeShareConfig(sharedCode).then(shared => {
-        if (shared) setConfig(cleanUnavailableOptions({ ...initial, ...shared }, payload.addons || []));
+        if (shared) setConfig(fitElementsToWalls(cleanUnavailableOptions({ ...initial, ...shared }, payload.addons || [])));
       });
       return;
     }
     if (savedConfigBase64) {
       try {
-        setConfig(JSON.parse(decodeURIComponent(escape(window.atob(decodeURIComponent(savedConfigBase64))))));
+        // Starsze zapisane projekty mogą nie mieć nowszych pól – uzupełniamy je wartościami domyślnymi.
+        const saved = JSON.parse(decodeURIComponent(escape(window.atob(decodeURIComponent(savedConfigBase64))))) as Partial<GarageConfig>;
+        setConfig(fitElementsToWalls({ ...initial, ...saved, elements: Array.isArray(saved.elements) ? saved.elements : [] }));
         setIsReadOnly(true);
       } catch { setConfig(initial); }
       return;
@@ -189,7 +208,7 @@ export default function Home() {
       const key = projectStorageKey(storeUrl || payload.storeUrl || '', true);
       let draft: GarageConfig | null = null;
       try { draft = readDraft(window.localStorage, key); } catch { setDraftError(true); }
-      setConfig(cleanUnavailableOptions(draft || initial, payload.addons));
+      setConfig(cleanUnavailableOptions(draft || initial, payload.addons || []));
       setProjectKey(key);
     } else { setConfig(initial); }
   }, []);
@@ -305,7 +324,6 @@ export default function Home() {
   const sendQuote = async () => {
     if (quote?.status === 'sending') return;
     const productType = activeProductType || 'garage';
-    const sleep = (ms: number) => new Promise(resolve => setTimeout(resolve, ms));
     const colorLabel = (id?: string) => appData?.colors?.find((color: { id: string; label?: string }) => color.id === id)?.label || id || '—';
     const customer: QuoteCustomer = {
       name: quoteDraft.name.trim(), phone: quoteDraft.phone.trim(), email: quoteDraft.email.trim(),
@@ -317,12 +335,8 @@ export default function Home() {
     try {
       let pdf: Blob | undefined, image: Blob | undefined;
       if (productType === 'garage') {
-        const settle = gatesOpen || Boolean(carType);
         setCapturingVisualization(true);
-        const started = Date.now();
-        while (!visualizationCapture.current && Date.now() - started < 5000) await sleep(100);
-        await sleep(settle ? 1500 : 450);
-        const capture = visualizationCapture.current;
+        const capture = await waitForCapture(visualizationCapture, gatesOpen || Boolean(carType));
         if (!capture) throw new Error('Scena 3D nie jest gotowa.');
         const shots = await capture({
           mode: 'fast', width: 1400,
@@ -391,7 +405,6 @@ export default function Home() {
   const prepareVisualization = async (mode: VisualizationMode) => {
     if (visualization && (visualization.status === 'working' || visualization.status === 'pdf')) return;
     lastVisualizationMode.current = mode;
-    const sleep = (ms: number) => new Promise(resolve => setTimeout(resolve, ms));
     const settle = gatesOpen || Boolean(carType);
     const abort = new AbortController();
     visualizationAbort.current = abort;
@@ -399,10 +412,7 @@ export default function Home() {
     setCapturingVisualization(true);
     try {
       // Scena przełącza się na „czysty” widok 3D (bramy zamknięte, bez auta i nakładek).
-      const started = Date.now();
-      while (!visualizationCapture.current && Date.now() - started < 5000) await sleep(100);
-      await sleep(settle ? 1500 : 450);
-      const capture = visualizationCapture.current;
+      const capture = await waitForCapture(visualizationCapture, settle);
       if (!capture) throw new Error('Scena 3D nie jest gotowa.');
       const shots = await capture({
         mode,
@@ -519,7 +529,7 @@ export default function Home() {
             <div className="p-4 bg-white border-b border-zinc-100 hidden md:block">
               <div className="flex items-center justify-between relative">
                 <div className="absolute top-1/2 left-0 w-full h-[2px] bg-zinc-100 -z-10 -translate-y-1/2" />
-                {CONFIG_STEPS.map((step, idx) => (
+                {CONFIG_STEPS.map(step => (
                   <div key={step.id} className="flex flex-col items-center gap-1 z-10">
                     <div className={`w-6 h-6 rounded-full flex items-center justify-center text-[10px] font-black transition-colors ${activeStep >= step.id ? 'bg-[var(--theme)] text-white shadow-md shadow-[var(--theme)]/20' : 'bg-zinc-200 text-zinc-500'}`}>
                       {step.id}
