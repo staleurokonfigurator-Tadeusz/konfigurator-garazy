@@ -25,10 +25,10 @@ export default function DimensionField({ label, value, min, max, step = 1, disab
         onChange={event => setDraft(event.target.value)}
         onBlur={commit}
         onKeyDown={event => { if (event.key === 'Enter') { event.preventDefault(); commit(); } if (event.key === 'Escape') setDraft(null); }}
-        className="w-20 rounded border border-zinc-300 bg-zinc-50 p-1 text-right text-xs font-bold outline-none focus:border-[var(--theme)] focus:bg-white disabled:cursor-not-allowed disabled:opacity-80" />
+        className="w-20 rounded border border-zinc-300 bg-zinc-50 p-1 text-right text-xs font-bold text-zinc-900 outline-none focus:border-[var(--theme)] focus:bg-white disabled:cursor-not-allowed disabled:opacity-80" />
     </div>
     {!disabled && <input type="range" min={min} max={safeMax} step={step} value={Math.min(safeMax, Math.max(min, value))}
       onChange={event => onCommit(Number(event.target.value))} className="w-full" style={{ accentColor: 'var(--theme)' }} aria-label={label} />}
-    <p className="mt-0.5 text-[10px] text-zinc-400">{min}–{safeMax} cm</p>
+    <p className="mt-0.5 text-[10px] text-zinc-500">{min}–{safeMax} cm</p>
   </div>;
 }
