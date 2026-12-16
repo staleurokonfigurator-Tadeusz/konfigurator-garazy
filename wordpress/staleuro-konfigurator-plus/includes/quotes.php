@@ -29,7 +29,7 @@ function sq_quote_options() {
         ),
         'slab' => array(
             'jest' => 'Tak, jest gotowa wylewka',
-            'brak' => 'Nie ma – proszę o wycenę fundamentu',
+            'brak' => 'Nie ma – przygotuję we własnym zakresie',
             'nie_wiem' => 'Nie wiem',
         ),
         'installDate' => array(
@@ -349,6 +349,7 @@ function sq_send_customer_email($quote_id) {
         . '<p style="margin:0 0 10px">Dzień dobry' . ($first_name !== '' ? ' ' . esc_html($first_name) : '') . ',</p>'
         . '<p style="margin:0 0 10px">otrzymaliśmy Twój projekt (' . esc_html($product) . ($summary !== '' ? ', ' . esc_html(preg_replace('/^\S+\s/u', '', $summary)) : '') . '). '
         . 'Przygotujemy wycenę z montażem i skontaktujemy się telefonicznie lub e-mailem.</p>'
+        . '<p style="margin:0 0 10px;padding:10px 12px;background:#fffbeb;border-radius:8px;color:#78350f"><strong>Ważne:</strong> nie wykonujemy podłoża ani fundamentów. Utwardzone, wypoziomowane podłoże (np. płytę betonową) trzeba przygotować we własnym zakresie przed montażem. Kalkulator fundamentu w konfiguratorze jest tylko poglądowy.</p>'
         . (!empty($files) ? '<p style="margin:0 0 10px">W załączniku przesyłamy wizualizację Twojego projektu z wymiarami i rzutami – przyda się podczas rozmowy z naszym doradcą.</p>' : '')
         . ($share ? '<p style="margin:16px 0">' . sq_mail_button($share, 'Otwórz swój projekt w konfiguratorze') . '</p>' : '')
         . sq_mail_table('Twoje dane', sq_customer_rows($customer, false))
