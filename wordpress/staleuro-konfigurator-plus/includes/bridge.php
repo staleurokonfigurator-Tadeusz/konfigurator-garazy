@@ -3,7 +3,7 @@ if (!defined('ABSPATH')) exit;
 
 /*
  * Most między konfiguratorem (iframe na Vercelu) a WordPressem:
- * zapytania o wycenę (z PDF) i zdarzenia do statystyk. Przyjmujemy tylko wiadomości z ramek osadzonych na tej stronie.
+ * zapytania o wycenę (z PDF), odległość montażu do PDF dla firmy i zdarzenia do statystyk. Przyjmujemy tylko wiadomości z ramek osadzonych na tej stronie.
  */
 add_action('wp_footer', 'sq_bridge_script');
 function sq_bridge_script() {
@@ -25,6 +25,7 @@ function sq_bridge_script() {
       form.append('action', 'garage_quote_request');
       form.append('payload', String(data.payload || ''));
       if (data.pdf) form.append('pdf', data.pdf, 'wizualizacja.pdf');
+      if (data.companyPdf) form.append('pdf_company', data.companyPdf, 'zapytanie-dla-firmy.pdf');
       if (data.image) form.append('image', data.image, 'podglad.jpg');
       if (data.config) form.append('config', String(data.config));
       var reply = function (result) {
@@ -34,6 +35,18 @@ function sq_bridge_script() {
         .then(function (response) { return response.json().catch(function () { return { ok: false }; }); })
         .then(reply)
         .catch(function () { reply({ ok: false, message: 'Nie udało się wysłać zapytania. Spróbuj ponownie.' }); });
+    } else if (data.action === 'konfigurator_distance_request') {
+      var ask = new FormData();
+      ask.append('action', 'sq_distance');
+      ask.append('postalCode', String(data.postalCode || '').slice(0, 12));
+      ask.append('city', String(data.city || '').slice(0, 80));
+      var answer = function (result) {
+        event.source.postMessage({ action: 'konfigurator_distance_result', requestId: data.requestId, ok: !!(result && result.ok), label: (result && result.label) || '' }, event.origin);
+      };
+      fetch(url, { method: 'POST', body: ask, credentials: 'same-origin' })
+        .then(function (response) { return response.json().catch(function () { return { ok: false }; }); })
+        .then(answer)
+        .catch(function () { answer({ ok: false }); });
     } else if (data.action === 'konfigurator_events' && Array.isArray(data.events)) {
       var stats = new FormData();
       stats.append('action', 'sq_stat');

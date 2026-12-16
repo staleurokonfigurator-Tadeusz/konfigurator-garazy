@@ -203,7 +203,7 @@ function SectionalGate({ el, woodColor, woodColorHoriz, profileTextures, config,
 
   const gateColorId = getGateColor(config, el);
   const { hex: gateHex, isWood, textureUrl } = resolveColor(gateColorId, colors);
-  const gateProfile = ((el.profile || config?.gateProfile) || 'pionowe-t7') as SheetProfile;
+  const gateProfile = ((el.profile || config?.gateProfile) || 'poziome-t14') as SheetProfile;
   const isHorizontal = gateProfile.startsWith('poziome');
   const baseWoodColor = textureUrl && loadedTextures[textureUrl] ? loadedTextures[textureUrl] : woodColor;
   const baseWoodColorHoriz = textureUrl && loadedTextures[`${textureUrl}_horiz`] ? loadedTextures[`${textureUrl}_horiz`] : woodColorHoriz;
@@ -246,7 +246,7 @@ function AnimatedGate({ el, woodColor, woodNormal, woodColorHoriz, woodNormalHor
 
   const gateColorId = getGateColor(config, el);
   const { hex: gateHex, isWood, textureUrl } = resolveColor(gateColorId, colors);
-  const gateProfile = ((el.profile || config?.gateProfile) || 'pionowe-t7') as SheetProfile;
+  const gateProfile = ((el.profile || config?.gateProfile) || 'poziome-t14') as SheetProfile;
   const isHorizontal = gateProfile.startsWith('poziome');
   const baseWoodColor = textureUrl && loadedTextures[textureUrl] ? loadedTextures[textureUrl] : woodColor;
   const baseWoodColorHoriz = textureUrl && loadedTextures[`${textureUrl}_horiz`] ? loadedTextures[`${textureUrl}_horiz`] : woodColorHoriz;
@@ -570,6 +570,7 @@ export default function GarageModel({ config, colors = [], roofOnly = false, hid
           openings={getProfileOpenings(wall, isSide, isLeftWall)}
           position={[isSide ? l / 2 : 0, h / 2, surfaceZ]}
           color={wallHex}
+          direction="horizontal"
         />
       </group>
     );
@@ -632,7 +633,7 @@ export default function GarageModel({ config, colors = [], roofOnly = false, hid
             const baseDoorWood = doorTexUrl && materialTextures[doorTexUrl] ? materialTextures[doorTexUrl] : woodColor;
             const baseDoorWoodHoriz = doorTexUrl && materialTextures[`${doorTexUrl}_horiz`] ? materialTextures[`${doorTexUrl}_horiz`] : woodColorHoriz;
             const activeColorMap = isDoorWood ? (isHorizontal ? baseDoorWoodHoriz : baseDoorWood) : undefined;
-            const doorProfileMap = sheetMaps.fit((config.doorProfile || 'pionowe-t7') as SheetProfile, elW, elH);
+            const doorProfileMap = sheetMaps.fit((config.doorProfile || 'poziome-t14') as SheetProfile, elW, elH);
             const doorColorMap = sheetMaps.fitDecor(activeColorMap, elW, elH);
             const isLeftHinged = el.hingeSide === 'left';
             const handleXOffset = isLeftHinged ? (elW / 2 - 0.1) : -(elW / 2 - 0.1);
@@ -811,7 +812,7 @@ export default function GarageModel({ config, colors = [], roofOnly = false, hid
   const baseWallWoodHoriz = wallTexUrl && materialTextures[`${wallTexUrl}_horiz`] ? materialTextures[`${wallTexUrl}_horiz`] : woodColorHoriz;
   const activeWallColorMap = isWallWood ? (isWallHorizontal ? baseWallWoodHoriz : baseWallWood) : undefined;
   // UV ścian są w metrach, więc moduł 1×1 m daje dokładny rozstaw fal.
-  const wallProfileMap = sheetMaps.fit((config.wallProfile || 'pionowe-t7') as SheetProfile, 1, 1);
+  const wallProfileMap = sheetMaps.fit((config.wallProfile || 'poziome-t14') as SheetProfile, 1, 1);
   
   const wallMaterialComponent = <meshStandardMaterial key={`wall-${config.wallColor}-${config.wallProfile}-${isPir}`} map={activeWallColorMap} normalMap={isPir ? undefined : wallProfileMap.normal} aoMap={isPir ? undefined : wallProfileMap.ao} {...sheetReliefStrength(isWallWood)} color={isWallWood ? '#ffffff' : wallHex} {...getColorAppearance(isWallWood, config.wallColor, colors)} side={THREE.DoubleSide} />;
 

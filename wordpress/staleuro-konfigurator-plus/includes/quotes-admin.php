@@ -135,10 +135,13 @@ function sq_quote_actions_box($post) {
         echo '<p><a class="button ' . ($primary ? 'button-primary' : '') . '" style="width:100%;text-align:center" href="' . esc_url($url) . '" target="_blank" rel="noopener">' . esc_html($label) . '</a></p>';
     };
     $button(sq_offer_panel_url($post->ID), 'Utwórz ofertę z zapytania', true);
-    if ($share) $button($share, 'Otwórz projekt klienta');
-    if (sq_quote_file_path($post->ID, '_sq_pdf')) $button(sq_quote_file_url($post->ID, 'pdf'), 'Pobierz PDF z wizualizacją');
+    if ($share) $button($share, 'Otwórz konfigurację w konfiguratorze');
+    if (sq_quote_file_path($post->ID, '_sq_pdf_company')) $button(sq_quote_file_url($post->ID, 'company'), 'Pobierz PDF dla firmy (cena, materiały)');
+    if (sq_quote_file_path($post->ID, '_sq_pdf')) $button(sq_quote_file_url($post->ID, 'pdf'), 'Pobierz PDF klienta (wizualizacja)');
     if (sq_quote_file_path($post->ID, '_sq_image')) $button(sq_quote_file_url($post->ID, 'image'), 'Pobierz podgląd (JPG)');
-    if (get_post_meta($post->ID, '_sq_config', true)) $button(sq_quote_file_url($post->ID, 'config'), 'Pobierz konfigurację (JSON)');
+    if (get_post_meta($post->ID, '_sq_config', true)) {
+        echo '<p style="margin-top:14px"><a href="' . esc_url(sq_quote_file_url($post->ID, 'config')) . '">Kopia zapasowa konfiguracji (JSON)</a><br><span class="description">Plik techniczny – można go wczytać w panelu wycen przyciskiem „Wczytaj”. Do podglądu użyj przycisku „Otwórz konfigurację”.</span></p>';
+    }
     if (!empty($customer['phone'])) $button('tel:' . preg_replace('/[^0-9+]/', '', $customer['phone']), 'Zadzwoń: ' . $customer['phone']);
     if (!empty($customer['email'])) $button('mailto:' . $customer['email'] . '?subject=' . rawurlencode('Wycena – Stal Euro'), 'Napisz e-mail');
 }
@@ -174,10 +177,12 @@ function sq_quote_file_download() {
         echo (string) get_post_meta($quote_id, '_sq_config', true);
         exit;
     }
-    $path = sq_quote_file_path($quote_id, $kind === 'image' ? '_sq_image' : '_sq_pdf');
+    $meta = $kind === 'image' ? '_sq_image' : ($kind === 'company' ? '_sq_pdf_company' : '_sq_pdf');
+    $path = sq_quote_file_path($quote_id, $meta);
     if (!$path) wp_die('Plik nie istnieje.', 404);
+    $slug = sanitize_file_name(strtolower(sq_quote_number_of($quote_id)));
     header('Content-Type: ' . ($kind === 'image' ? 'image/jpeg' : 'application/pdf'));
-    header('Content-Disposition: attachment; filename="zapytanie-' . $quote_id . ($kind === 'image' ? '.jpg' : '.pdf') . '"');
+    header('Content-Disposition: ' . ($kind === 'image' ? 'attachment' : 'inline') . '; filename="zapytanie-' . $slug . ($kind === 'company' ? '-dla-firmy' : '') . ($kind === 'image' ? '.jpg' : '.pdf') . '"');
     header('Content-Length: ' . filesize($path));
     readfile($path);
     exit;
@@ -187,7 +192,7 @@ function sq_quote_file_download() {
 add_action('before_delete_post', 'sq_quote_delete_files');
 function sq_quote_delete_files($post_id) {
     if (get_post_type($post_id) !== 'sq_quote') return;
-    foreach (array('_sq_pdf', '_sq_image') as $key) {
+    foreach (array('_sq_pdf', '_sq_pdf_company', '_sq_image') as $key) {
         $path = sq_quote_file_path($post_id, $key);
         if ($path) @unlink($path);
     }

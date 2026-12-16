@@ -15,7 +15,7 @@ export interface GaragePreset {
 
 const gate = (newId: () => string, x: number, width = 250, height = 200, gateType: GarageElement['gateType'] = 'up-and-over'): GarageElement => ({
   id: newId(), type: 'gate', wall: 'front', x, y: 0, width, height,
-  clearanceHeight: height - 10, gateType, hingeSide: 'left', profile: 'pionowe-t7',
+  clearanceHeight: height - 10, gateType, hingeSide: 'left', profile: 'poziome-t14',
 });
 
 /**

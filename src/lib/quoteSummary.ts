@@ -141,3 +141,80 @@ export function customerRows(customer: QuoteCustomer): [string, string][] {
     ['Uwagi', customer.notes?.trim() || '—'],
   ];
 }
+
+/* ------------------------------------------------------------------ */
+/* Lista materiałów (PDF dla firmy) – orientacyjne ilości na ścianę.   */
+/* ------------------------------------------------------------------ */
+
+export interface MaterialSection { title: string; rows: [string, string][] }
+
+const m2 = (value: number) => `${(Math.round(value * 100) / 100).toLocaleString('pl-PL')} m²`;
+const mb = (value: number) => `${(Math.round(value * 100) / 100).toLocaleString('pl-PL')} mb`;
+
+function gableExtra(config: GarageConfig, wall: WallFace) {
+  const rise = PREVIEW_ROOF_RISE_CM / 100;
+  const span = (wall === 'front' || wall === 'back' ? config.width : config.length) / 100;
+  const roof = config.roofType;
+  if (roof === 'dual-slope') return wall === 'front' || wall === 'back' ? span * rise / 2 : 0;
+  if (roof === 'dual-slope-front-back') return wall === 'left' || wall === 'right' ? span * rise / 2 : 0;
+  if (roof === 'slope-front' || roof === 'slope-back') return wall === 'left' || wall === 'right' ? span * rise / 2 : 0;
+  if (roof === 'slope-left' || roof === 'slope-right') return wall === 'front' || wall === 'back' ? span * rise / 2 : 0;
+  return 0;
+}
+
+function gutterMeters(config: GarageConfig) {
+  if (config.roofType === 'dual-slope') return (config.length / 100) * 2;
+  if (config.roofType === 'dual-slope-front-back') return (config.width / 100) * 2;
+  if (config.roofType === 'slope-back' || config.roofType === 'slope-front') return config.width / 100;
+  return config.length / 100;
+}
+
+function unitMaterials(config: GarageConfig, colorLabel: (id?: string) => string, prefix: string): MaterialSection[] {
+  const pir = config.buildingMaterial === 'pir';
+  const name = (label: string) => prefix ? `${prefix} – ${label}` : label;
+  const cladding = pir ? 'płyta warstwowa PIR, panele poziome' : profile(config.wallProfile);
+  const walls: WallFace[] = ['front', 'back', 'left', 'right'];
+  const sections: MaterialSection[] = [];
+  let totalNet = 0;
+  const wallRows: [string, string][] = walls.map(wall => {
+    const span = wall === 'front' || wall === 'back' ? config.width : config.length;
+    const gross = span / 100 * config.height / 100 + gableExtra(config, wall);
+    const items = (config.elements || []).filter(element => element.wall === wall);
+    const openings = items.reduce((sum, element) => sum + element.width / 100 * element.height / 100, 0);
+    const net = Math.max(0, gross - openings);
+    totalNet += net;
+    const list = items.map(element => '• ' + elementLine(element, colorLabel, config)).join('\n');
+    return [`Ściana: ${WALL_NAMES[wall]}`, [
+      `${span} × ${config.height} cm${gableExtra(config, wall) ? ' + szczyt' : ''} – brutto ${m2(gross)}, otwory ${m2(openings)}, netto ${m2(net)}`,
+      `${cladding}, kolor ${colorLabel(config.wallColor)}`,
+      list || 'bez otworów',
+    ].join('\n')];
+  });
+  sections.push({ title: name('Ściany'), rows: [...wallRows, ['Razem ściany (netto)', `${m2(totalNet)} – ${cladding}, kolor ${colorLabel(config.wallColor)}`]] });
+
+  const rise = PREVIEW_ROOF_RISE_CM / 100;
+  const dual = config.roofType === 'dual-slope' || config.roofType === 'dual-slope-front-back';
+  const run = (config.roofType === 'dual-slope' || config.roofType === 'slope-left' || config.roofType === 'slope-right' ? config.width : config.length) / 100;
+  const along = (config.roofType === 'dual-slope' || config.roofType === 'slope-left' || config.roofType === 'slope-right' ? config.length : config.width) / 100;
+  const slopeLength = dual ? 2 * Math.hypot(run / 2, rise) : Math.hypot(run, rise);
+  const roofArea = slopeLength * along;
+  const roofCover = pir ? 'płyta warstwowa PIR' : config.extraOptions?.includes('roofTile') ? 'blachodachówka' : profile(config.roofProfile);
+  const gates = (config.elements || []).filter(element => element.type === 'gate');
+  const perimeter = 2 * (config.width + config.length) / 100;
+  const flashRows: [string, string][] = [
+    ['Dach', `${ROOF_NAMES[config.roofType] || config.roofType}, ${roofCover}, kolor ${colorLabel(config.roofColor)} – ok. ${m2(roofArea)} połaci (bez okapów)`],
+    ['Obróbki narożne', config.extraOptions?.includes('cornerFlashings') ? `tak – 4 × ${config.height} cm ≈ ${mb(4 * config.height / 100)}, kolor ${colorLabel(config.cornerFlashingColor)}` : 'nie'],
+    ['Obróbki krawędzi dachu', config.extraOptions?.includes('roofFlashings') || pir ? `tak – obwód dachu ≈ ${mb(perimeter)}${dual ? ` + kalenica ${mb(along)}` : ''}, kolor ${colorLabel(config.roofFlashingColor)}` : 'nie'],
+    ['Rynny i rury spustowe', config.gutters || pir ? `tak – rynny ≈ ${mb(gutterMeters(config))}, kolor ${colorLabel(config.gutterColor)}` : 'nie'],
+    ['Bramy', gates.length ? gates.map(gate => `• ${GATE_NAMES[gate.gateType || 'up-and-over'] || gate.gateType} ${gate.width} × ${gate.height} cm, ${profile(gate.profile || config.gateProfile)}, kolor ${colorLabel(getGateColor(config, gate))}${gate.hasDoor ? ', z drzwiami' : ''}`).join('\n') : 'brak'],
+  ];
+  if (config.frontCanopy) flashRows.push(['Wypust dachu PIR', `${config.frontCanopy} cm, ściany boczne wypustu: ${config.frontCanopyWalls !== false ? 'tak' : 'nie'}`]);
+  sections.push({ title: name('Dach, obróbki, rynny, bramy'), rows: flashRows });
+  return sections;
+}
+
+export function quoteMaterialSections(config: GarageConfig, colorLabel: (id?: string) => string): MaterialSection[] {
+  if (config.productType === 'trash') return [];
+  if (config.assembly) return [...unitMaterials(config, colorLabel, 'Garaż 1'), ...unitMaterials(config.assembly.second, colorLabel, 'Garaż 2')];
+  return unitMaterials(config, colorLabel, '');
+}

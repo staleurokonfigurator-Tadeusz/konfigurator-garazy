@@ -958,14 +958,29 @@ export interface VisualizationQuote {
   number?: string;
 }
 
-export async function generateVisualizationPdf(config: GarageConfig, shots: VisualizationPdfShot[], options: { brand?: 'staleuro' | 'gardhouse'; colorLabel?: (id?: string) => string; download?: boolean; quote?: VisualizationQuote } = {}) {
+/** Strony tylko dla firmy (PDF w mailu do StalEuro): na początku dokumentu. */
+export interface VisualizationInternal {
+  number: string;
+  createdAt: string;
+  summary: string;
+  distance?: string;
+  shareUrl?: string;
+  customer: [string, string][];
+  price?: { total: number; sections: { title: string; lines: { label: string; amount: number }[]; subtotal: number }[] };
+  materials: { title: string; rows: [string, string][] }[];
+}
+
+export async function generateVisualizationPdf(config: GarageConfig, shots: VisualizationPdfShot[], options: { brand?: 'staleuro' | 'gardhouse'; colorLabel?: (id?: string) => string; download?: boolean; quote?: VisualizationQuote; internal?: VisualizationInternal } = {}) {
   const { jsPDF } = await import('jspdf');
   const doc = new jsPDF({ unit: 'mm', format: 'a4', compress: true, putOnlyUsedFonts: true });
   await loadOfferFonts(doc);
   const brand = options.brand === 'gardhouse' ? 'GARDHOUSE' : 'STAL EURO';
   const accent = options.brand === 'gardhouse' ? '#ea580c' : '#dc2626';
   const created = new Date().toLocaleDateString('pl-PL', { timeZone: 'Europe/Warsaw' });
-  const layout = createOfferLayout(doc, brand, created, accent, 'WIZUALIZACJA GARAŻU', 'Data');
+  const internal = options.internal;
+  const layout = internal
+    ? createOfferLayout(doc, brand, internal.number, accent, 'ZAPYTANIE O WYCENĘ – DLA FIRMY', 'Nr')
+    : createOfferLayout(doc, brand, created, accent, 'WIZUALIZACJA GARAŻU', 'Data');
   const colorLabel = options.colorLabel || ((id?: string) => id || '—');
   doc.setProperties({ title: `${brand} - wizualizacja garażu`, subject: 'Wizualizacja garażu z wymiarami', author: brand, creator: 'Konfigurator obiektów' });
   const byId = (id: string) => shots.find(shot => shot.id === id);
@@ -979,8 +994,67 @@ export async function generateVisualizationPdf(config: GarageConfig, shots: Visu
     doc.addImage(shot.image, 'JPEG', 16 + (178 - w) / 2, y + (height - h) / 2, w, h, undefined, 'FAST');
   };
 
+  let firstPage = true;
+  const startPage = (title: string) => { if (firstPage) { layout.header(title); firstPage = false; } else layout.page(title); };
+
+  // 0. Strony dla firmy: karta zapytania (klient, odległość, link, cena) i lista materiałów.
+  if (internal) {
+    const money = (value: number) => `${Math.round(value).toLocaleString('pl-PL')} zł`;
+    const cont = `Zapytanie ${internal.number} (cd.)`;
+    startPage(`Zapytanie ${internal.number}`);
+    let iy = layout.section('Zapytanie', 58);
+    const info: [string, string][] = [
+      ['Numer', internal.number],
+      ['Data wysłania', internal.createdAt],
+      ['Projekt', internal.summary],
+      ['Odległość montażu', internal.distance || 'podana w e-mailu (liczona przez serwer)'],
+    ];
+    iy = layout.table(['Pozycja', 'Wartość'], info, [48, 130], iy, cont);
+    if (internal.shareUrl) {
+      iy += 6;
+      layout.font(9, true); doc.text('Projekt klienta:', 16, iy);
+      layout.font(9, true, accent);
+      doc.textWithLink('Otwórz konfigurację w konfiguratorze (kliknij)', 46, iy, { url: internal.shareUrl });
+      iy += 4;
+    }
+    iy += 8;
+    if (iy > 230) { layout.page(cont); iy = 58; }
+    iy = layout.section('Dane klienta', iy);
+    iy = layout.table(['Dane', 'Wartość'], internal.customer, [48, 130], iy, cont);
+    if (internal.price) {
+      iy += 9;
+      if (iy > 225) { layout.page(cont); iy = 58; }
+      iy = layout.section('Cena z cennika – tylko do wglądu (klient jej nie widział)', iy);
+      const rows: string[][] = [];
+      internal.price.sections.forEach(section => {
+        if (internal.price!.sections.length > 1) rows.push([`${section.title}`, money(section.subtotal)]);
+        section.lines.forEach(line => rows.push([`${internal.price!.sections.length > 1 ? '   ' : ''}${line.label}`, line.amount ? money(line.amount) : 'w cenie']));
+      });
+      iy = layout.table(['Pozycja', 'Kwota'], rows, [140, 38], iy, cont);
+      if (iy > 262) { layout.page(cont); iy = 58; }
+      doc.setFillColor('#0f172a'); doc.roundedRect(16, iy + 2, 178, 11, 1.5, 1.5, 'F');
+      layout.font(10, true, '#ffffff'); doc.text('Razem (cena z cennika konfiguratora)', 20, iy + 9.2);
+      doc.text(money(internal.price.total), 190, iy + 9.2, { align: 'right' });
+      iy += 18;
+      layout.font(7, false, PDF_MUTED);
+      doc.text(doc.splitTextToSize('Kwoty pozycji są orientacyjne (dopłaty procentowe przeliczone na złote). Cena nie obejmuje transportu i montażu, jeśli nie ma ich w cenniku.', 178), 16, Math.min(iy, 272));
+    }
+    if (internal.materials.length) {
+      const mcont = `Lista materiałów (cd.)`;
+      layout.page('Lista materiałów');
+      let my = 58;
+      internal.materials.forEach(section => {
+        if (my > 235) { layout.page(mcont); my = 58; }
+        my = layout.section(section.title, my);
+        my = layout.table(['Element', 'Opis i ilość (orientacyjnie)'], section.rows, [48, 130], my, mcont) + 9;
+      });
+      layout.font(7, false, PDF_MUTED);
+      doc.text(doc.splitTextToSize(`Ilości orientacyjne, policzone z wymiarów konfiguracji (wysokość szczytu ≈ ${PREVIEW_ROOF_RISE_CM} cm ponad okap). Przed zamówieniem materiału zweryfikuj na budowie.`, 178), 16, Math.min(my, 272));
+    }
+  }
+
   // 1. Strona tytułowa: główne ujęcie + parametry.
-  layout.header('Wizualizacja Twojego garażu');
+  startPage(internal ? 'Wizualizacja garażu' : 'Wizualizacja Twojego garażu');
   image(byId('hero'), 54, 118.7);
   const assembly = getAssemblyLayout(config);
   const units = assembly.second ? [assembly.first, assembly.second] : [assembly.first];
@@ -1028,7 +1102,10 @@ export async function generateVisualizationPdf(config: GarageConfig, shots: Visu
   addTechnicalDrawingPages(doc, layout, config, false);
 
   // Zapytanie o wycenę: dane klienta i pełna specyfikacja (kolory, profile, elementy, opcje).
-  if (options.quote) {
+  if (options.quote && internal) {
+    layout.page('Pełna specyfikacja projektu');
+    layout.table(['Element', 'Wybór klienta'], options.quote.spec, [48, 130], 58, 'Pełna specyfikacja projektu (cd.)');
+  } else if (options.quote) {
     const title = options.quote.number ? `Zapytanie o wycenę ${options.quote.number}` : 'Zapytanie o wycenę';
     layout.page(title);
     let qy = layout.section('Dane klienta', 58);
@@ -1043,7 +1120,7 @@ export async function generateVisualizationPdf(config: GarageConfig, shots: Visu
   for (let index = 1; index <= total; index++) {
     doc.setPage(index);
     doc.setDrawColor('#e2e8f0'); doc.setLineWidth(0.25); doc.line(16, 279, 194, 279);
-    layout.font(7, false, PDF_MUTED); doc.text(`${brand}  |  Wizualizacja garażu  |  ${created}`, 16, 285);
+    layout.font(7, false, PDF_MUTED); doc.text(internal ? `${brand}  |  Zapytanie ${internal.number} – dokument wewnętrzny  |  ${created}` : `${brand}  |  Wizualizacja garażu  |  ${created}`, 16, 285);
     layout.font(8, true, PDF_MUTED); doc.text(`${index} / ${total}`, 194, 285, { align: 'right' });
   }
   const blob = doc.output('blob');
