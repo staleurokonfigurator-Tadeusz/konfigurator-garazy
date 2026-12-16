@@ -170,6 +170,35 @@ function sq_quote_file_path($quote_id, $meta_key) {
     return file_exists($path) ? $path : '';
 }
 
+/** Numer zapytania (Z-RRMMDD-XXXX) – nadaje konfigurator, serwer tylko sprawdza format. */
+function sq_quote_number($raw, $quote_id) {
+    $raw = strtoupper((string) $raw);
+    if (preg_match('/^Z-\d{6}-[A-Z0-9]{4}$/', $raw)) return $raw;
+    return 'Z-' . wp_date('ymd') . '-' . str_pad((string) ((int) $quote_id % 10000), 4, '0', STR_PAD_LEFT);
+}
+
+function sq_quote_number_of($quote_id) {
+    $number = (string) get_post_meta($quote_id, '_sq_number', true);
+    return $number !== '' ? $number : '#' . (int) $quote_id;
+}
+
+/* Odległość montażu dla PDF „dla firmy” (konfigurator pyta przed złożeniem PDF). */
+add_action('wp_ajax_sq_distance', 'sq_distance_request');
+add_action('wp_ajax_nopriv_sq_distance', 'sq_distance_request');
+function sq_distance_request() {
+    $ip = isset($_SERVER['REMOTE_ADDR']) ? sanitize_text_field(wp_unslash($_SERVER['REMOTE_ADDR'])) : 'x';
+    $limit_key = 'sq_distance_' . md5($ip);
+    $count = (int) get_transient($limit_key);
+    if ($count >= 10) wp_send_json(array('ok' => false), 429);
+    set_transient($limit_key, $count + 1, 600);
+    $postal = sq_text(isset($_POST['postalCode']) ? wp_unslash($_POST['postalCode']) : '', 12);
+    $city = sq_text(isset($_POST['city']) ? wp_unslash($_POST['city']) : '', 80);
+    if ($city === '' && $postal === '') wp_send_json(array('ok' => false), 400);
+    $distance = sq_distance_for($postal, $city);
+    if (!is_array($distance)) wp_send_json(array('ok' => false));
+    wp_send_json(array('ok' => true, 'label' => sq_distance_label($distance), 'km' => (int) $distance['km']));
+}
+
 function sq_quote_request() {
     $ip = isset($_SERVER['REMOTE_ADDR']) ? sanitize_text_field(wp_unslash($_SERVER['REMOTE_ADDR'])) : 'x';
     $limit_key = 'garage_quote_' . md5($ip);
@@ -204,6 +233,9 @@ function sq_quote_request() {
         wp_send_json(array('ok' => false, 'message' => 'Nie udało się zapisać zapytania. Spróbuj ponownie za chwilę lub zadzwoń do nas.'), 500);
     }
 
+    $number = sq_quote_number(isset($payload['number']) ? $payload['number'] : '', $quote_id);
+    update_post_meta($quote_id, '_sq_number', $number);
+    wp_update_post(array('ID' => $quote_id, 'post_title' => $number . ' – ' . $customer['name'] . ', ' . $customer['city'] . ' (' . $product . ')'));
     $distance = sq_distance_for($customer['postalCode'], $customer['city']);
     update_post_meta($quote_id, '_sq_customer', $customer);
     update_post_meta($quote_id, '_sq_spec', $spec);
@@ -217,6 +249,8 @@ function sq_quote_request() {
     if ($config !== '') update_post_meta($quote_id, '_sq_config', wp_slash($config));
     $pdf = sq_store_upload('pdf', $quote_id, 'pdf', 8000000, '%PDF-');
     if ($pdf) update_post_meta($quote_id, '_sq_pdf', $pdf);
+    $pdf_company = sq_store_upload('pdf_company', $quote_id, 'pdf', 8000000, '%PDF-');
+    if ($pdf_company) update_post_meta($quote_id, '_sq_pdf_company', $pdf_company);
     $image = sq_store_upload('image', $quote_id, 'jpg', 3000000);
     if ($image) update_post_meta($quote_id, '_sq_image', $image);
 
@@ -238,17 +272,24 @@ function sq_quote_attachments($quote_id) {
     return $files;
 }
 
-/** Kopie załączników z czytelnymi nazwami (zwraca [pliki, katalog do sprzątnięcia]). */
-function sq_named_attachments($quote_id) {
+/**
+ * Kopie załączników z czytelnymi nazwami (zwraca [pliki, katalog do sprzątnięcia]).
+ * Dla firmy: PDF z kartą zapytania, ceną i listą materiałów (gdy jest), inaczej ten sam co klient.
+ */
+function sq_named_attachments($quote_id, $for_company = false) {
     $dir = trailingslashit(get_temp_dir()) . 'sq-mail-' . wp_generate_password(10, false, false);
     wp_mkdir_p($dir);
     $files = array();
+    $company_pdf = $for_company ? sq_quote_file_path($quote_id, '_sq_pdf_company') : '';
+    $slug = sanitize_file_name(strtolower(sq_quote_number_of($quote_id)));
+    if ($company_pdf && @copy($company_pdf, $dir . '/zapytanie-' . $slug . '.pdf')) $files[] = $dir . '/zapytanie-' . $slug . '.pdf';
     foreach (sq_quote_attachments($quote_id) as $source) {
-        $target = $dir . '/' . (substr($source, -4) === '.pdf' ? 'wizualizacja-i-rzuty.pdf' : 'podglad.jpg');
+        $is_pdf = substr($source, -4) === '.pdf';
+        if ($is_pdf && $company_pdf) continue;
+        $target = $dir . '/' . ($is_pdf ? 'wizualizacja-i-rzuty.pdf' : 'podglad.jpg');
         if (@copy($source, $target)) $files[] = $target;
     }
-    $config = (string) get_post_meta($quote_id, '_sq_config', true);
-    return array($files, $dir, $config);
+    return array($files, $dir);
 }
 
 function sq_cleanup_dir($dir) {
@@ -265,27 +306,28 @@ function sq_send_company_email($quote_id) {
     $summary = (string) get_post_meta($quote_id, '_sq_summary', true);
     $share = (string) get_post_meta($quote_id, '_sq_share', true);
     $price = (float) get_post_meta($quote_id, '_sq_price', true);
-    $internal = array(array('Odległość montażu', sq_distance_label(get_post_meta($quote_id, '_sq_distance', true))));
+    $number = sq_quote_number_of($quote_id);
+    $internal = array(array('Numer zapytania', $number), array('Odległość montażu', sq_distance_label(get_post_meta($quote_id, '_sq_distance', true))));
     if ($price > 0) $internal[] = array('Cena z cennika', number_format_i18n(round($price)) . ' zł (wyliczona w konfiguratorze – klient jej nie widział, tylko do wglądu)');
 
-    list($files, $dir, $config) = sq_named_attachments($quote_id);
-    if ($config !== '') {
-        $json = $dir . '/konfiguracja.json';
-        if (@file_put_contents($json, $config)) $files[] = $json;
-    }
-    $buttons = sq_mail_button(admin_url('post.php?post=' . (int) $quote_id . '&action=edit'), 'Otwórz zapytanie w panelu', '#0f172a')
-        . ($share ? sq_mail_button($share, 'Otwórz projekt klienta') : '')
+    list($files, $dir) = sq_named_attachments($quote_id, true);
+    $has_company_pdf = (bool) sq_quote_file_path($quote_id, '_sq_pdf_company');
+    $buttons = ($share ? sq_mail_button($share, 'Otwórz konfigurację klienta w konfiguratorze') : '')
+        . sq_mail_button(admin_url('post.php?post=' . (int) $quote_id . '&action=edit'), 'Otwórz zapytanie w panelu', '#0f172a')
         . sq_mail_button(sq_offer_panel_url($quote_id), 'Utwórz ofertę z tego zapytania', '#16a34a');
     $html = '<div style="font-family:Arial,Helvetica,sans-serif;max-width:720px;color:#0f172a">'
-        . '<h2 style="margin:0 0 4px;font-size:20px">Nowe zapytanie o wycenę – ' . esc_html($product) . '</h2>'
+        . '<h2 style="margin:0 0 4px;font-size:20px">Nowe zapytanie o wycenę ' . esc_html($number) . ' – ' . esc_html($product) . '</h2>'
         . '<p style="margin:0;color:#64748b;font-size:13px">' . esc_html($summary) . '</p>'
         . sq_mail_table('Dane klienta', sq_customer_rows($customer))
         . sq_mail_table('Specyfikacja z konfiguratora', $spec)
         . sq_mail_table('Informacje wewnętrzne', $internal)
         . '<p style="margin:20px 0">' . $buttons . '</p>'
-        . '<p style="color:#64748b;font-size:12px">W załączniku: PDF z wizualizacją z każdej strony, wymiarami, rzutami technicznymi i pełną specyfikacją. Odpowiedz na tę wiadomość, aby napisać bezpośrednio do klienta.</p></div>';
+        . '<p style="color:#64748b;font-size:12px">' . ($has_company_pdf
+            ? 'W załączniku: PDF dla firmy – na początku karta zapytania (dane klienta, odległość, link do projektu, cena z rozbiciem na pozycje), lista materiałów na każdą ścianę, a dalej wizualizacja z każdej strony, wymiary i rzuty techniczne.'
+            : 'W załączniku: PDF z wizualizacją z każdej strony, wymiarami, rzutami technicznymi i pełną specyfikacją.')
+        . ' Projekt otworzysz przyciskiem „Otwórz konfigurację klienta w konfiguratorze”. Odpowiedz na tę wiadomość, aby napisać bezpośrednio do klienta.</p></div>';
     $headers = array('Content-Type: text/html; charset=UTF-8', 'Reply-To: ' . $customer['name'] . ' <' . $customer['email'] . '>');
-    $subject = 'Zapytanie o wycenę: ' . $product . ' – ' . $customer['name'] . ', ' . $customer['city'];
+    $subject = 'Zapytanie ' . $number . ': ' . $product . ' – ' . $customer['name'] . ', ' . $customer['city'];
     $sent = wp_mail(sq_company_email(), $subject, $html, $headers, $files);
     sq_cleanup_dir($dir);
     return (bool) $sent;
