@@ -125,7 +125,7 @@ export function createOfferInWordPress(input: {
  * a ta wysyła e-mail przez wp_mail (wtyczka: garage_quote_request). Bez dodatkowych kont i haseł.
  * Poza WordPressem (np. podgląd na Vercelu) używamy zapasowego /api/quote.
  */
-export async function sendQuoteRequest(input: { payload: string; config: string; pdf?: Blob; image?: Blob; storeUrl?: string }): Promise<{ ok: boolean; message?: string }> {
+export async function sendQuoteRequest(input: { payload: string; config: string; pdf?: Blob; companyPdf?: Blob; image?: Blob; storeUrl?: string }): Promise<{ ok: boolean; message?: string }> {
   const targetOrigin = getTrustedParentOrigin(input.storeUrl);
   if (targetOrigin && window.parent !== window) {
     const requestId = crypto.randomUUID();
@@ -144,7 +144,7 @@ export async function sendQuoteRequest(input: { payload: string; config: string;
       window.addEventListener('message', handle);
       window.parent.postMessage({
         action: 'konfigurator_quote_request', version: WORDPRESS_MESSAGE_VERSION, requestId,
-        payload: input.payload, config: input.config, pdf: input.pdf, image: input.image,
+        payload: input.payload, config: input.config, pdf: input.pdf, companyPdf: input.companyPdf, image: input.image,
       }, targetOrigin);
     });
   }
@@ -152,8 +152,40 @@ export async function sendQuoteRequest(input: { payload: string; config: string;
   form.append('payload', input.payload);
   form.append('config', input.config);
   if (input.pdf) form.append('pdf', input.pdf, 'wizualizacja.pdf');
+  if (input.companyPdf) form.append('pdf_company', input.companyPdf, 'zapytanie-dla-firmy.pdf');
   if (input.image) form.append('image', input.image, 'podglad.jpg');
   const response = await fetch('/api/quote', { method: 'POST', body: form });
   const result = await response.json().catch(() => ({}));
   return { ok: response.ok && Boolean(result.ok), message: result.message };
+}
+
+/**
+ * Odległość montażu od zakładu (liczy serwer WordPress, jak w e-mailu) – do PDF dla firmy.
+ * Gdy konfigurator nie jest osadzony albo serwer nie odpowie, zwraca null (PDF pokaże „w e-mailu”).
+ */
+export async function requestInstallDistance(input: { postalCode: string; city: string; storeUrl?: string }, timeoutMs = 12_000): Promise<string | null> {
+  const targetOrigin = getTrustedParentOrigin(input.storeUrl);
+  if (!targetOrigin || window.parent === window) return null;
+  const requestId = crypto.randomUUID();
+  return new Promise(resolve => {
+    const timeout = window.setTimeout(() => { window.removeEventListener('message', handle); resolve(null); }, timeoutMs);
+    const handle = (event: MessageEvent) => {
+      if (event.origin !== targetOrigin || event.source !== window.parent) return;
+      if (event.data?.action !== 'konfigurator_distance_result' || event.data?.requestId !== requestId) return;
+      window.clearTimeout(timeout);
+      window.removeEventListener('message', handle);
+      resolve(event.data.ok && typeof event.data.label === 'string' ? event.data.label : null);
+    };
+    window.addEventListener('message', handle);
+    window.parent.postMessage({ action: 'konfigurator_distance_request', version: WORDPRESS_MESSAGE_VERSION, requestId, postalCode: input.postalCode, city: input.city }, targetOrigin);
+  });
+}
+
+/** Numer zapytania widoczny w PDF, mailu i panelu, np. Z-261216-7K3Q. */
+export function createQuoteNumber(date = new Date()) {
+  const parts = new Intl.DateTimeFormat('pl-PL', { timeZone: 'Europe/Warsaw', year: '2-digit', month: '2-digit', day: '2-digit' }).formatToParts(date);
+  const get = (type: string) => parts.find(part => part.type === type)?.value || '00';
+  const alphabet = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+  const random = Array.from(crypto.getRandomValues(new Uint8Array(4)), value => alphabet[value % alphabet.length]).join('');
+  return `Z-${get('year')}${get('month')}${get('day')}-${random}`;
 }
