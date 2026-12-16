@@ -26,9 +26,13 @@ export interface QuoteCustomer {
 /** Odpowiedzi do wyboru w formularzu wyceny (te same klucze rozpoznaje wtyczka WordPress). */
 export const QUOTE_CHOICES = {
   surface: { kostka: 'Kostka brukowa', beton: 'Beton / wylewka', grunt: 'Grunt / trawa', kruszywo: 'Tłuczeń / kruszywo', nie_wiem: 'Jeszcze nie wiem' },
-  slab: { jest: 'Tak, jest gotowa wylewka', brak: 'Nie ma – proszę o wycenę fundamentu', nie_wiem: 'Nie wiem' },
+  slab: { jest: 'Tak, jest gotowa wylewka', brak: 'Nie ma – przygotuję we własnym zakresie', nie_wiem: 'Nie wiem' },
   installDate: { asap: 'Jak najszybciej', '1m': 'W ciągu miesiąca', '1-3m': 'Za 1–3 miesiące', '3m+': 'Za ponad 3 miesiące', nie_wiem: 'Jeszcze nie wiem' },
 } as const;
+
+/** Nie wykonujemy podłoża ani fundamentów – komunikat w formularzu, kalkulatorze, PDF i mailu. */
+export const FOUNDATION_NOTICE = 'Nie wykonujemy podłoża ani fundamentów – utwardzone, wypoziomowane podłoże (np. płytę betonową) klient przygotowuje we własnym zakresie przed montażem.';
+export const FOUNDATION_CALCULATOR_NOTICE = 'Kalkulator fundamentu jest tylko poglądowy – pomaga oszacować beton i materiały, ale nie jest projektem ani ofertą.';
 
 const choiceLabel = (group: keyof typeof QUOTE_CHOICES, value?: string) =>
   (value && (QUOTE_CHOICES[group] as Record<string, string>)[value]) || '—';

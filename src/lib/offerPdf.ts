@@ -2,6 +2,7 @@ import { previewRoofHeight, elevationPosition, planOpeningRange, PDF_ROOF_HEIGHT
 import { getAssemblyLayout, getFrontCanopy, getSharedRoofProfile, sharedRoofHeightAt, type SharedRoofProfile } from './garageAssembly';
 import { getCarportLayout, getCarportSides, getCarportSettings, getCarportSlatCount, getGateColor } from './garageExtras';
 import type { GarageConfig, GarageElement, ProductType, WallFace } from '@/types';
+import { FOUNDATION_NOTICE } from './quoteSummary';
 import { getTrashPanelBands, getTrashPanelColor, getTrashPanelPatternSettings, getTrashWallPanelHeightCm } from './trashPanels';
 import {
   PDF_FONT, PDF_INK, PDF_MUTED, PDF_BOTTOM,
@@ -840,7 +841,7 @@ export async function generateOfferPdf(input: OfferPdfInput, options: OfferPdfOp
       ? 'Cena została obliczona według aktualnego cennika. Zakres oferty odpowiada konfiguracji opisanej w dokumencie.'
       : 'Cena ma charakter orientacyjny i wymaga potwierdzenia przez sprzedawcę.',
     'Kolory na ekranie i wydruku mogą różnić się od rzeczywistych. Odcień należy potwierdzić na próbniku.',
-    'Zakres dostawy, montażu i przygotowania podłoża określa zatwierdzona umowa lub zamówienie.',
+    'Zakres dostawy i montażu określa zatwierdzona umowa lub zamówienie. Nie wykonujemy podłoża ani fundamentów – klient przygotowuje je we własnym zakresie.',
     'Rysunki mają charakter poglądowy. Wysokość szczytu lub wyższej ściany ustalimy po konsultacji z projektantem.',
   ];
   let termsY = notesY + 21;
@@ -1071,6 +1072,7 @@ export async function generateVisualizationPdf(config: GarageConfig, shots: Visu
     ['Kolory', `ściany: ${colorLabel(config.wallColor)} · dach: ${colorLabel(config.roofColor)} · bramy: ${colorLabel(config.gateColor)}`],
     ['Bramy', gates.join(', ') || 'brak'],
     ['Drzwi / okna / świetliki', `${count('door')} / ${count('window') + count('pvc-window')} / ${count('skylight')}`],
+    ['Podłoże i fundament', 'we własnym zakresie klienta – nie wykonujemy podłoża ani fundamentów'],
   ];
   let y = 184;
   layout.font(11, true); doc.text('Najważniejsze parametry', 16, y); y += 5;
@@ -1096,7 +1098,7 @@ export async function generateVisualizationPdf(config: GarageConfig, shots: Visu
     image(byId(b), 166, 96, byId(b)?.title);
   });
   layout.font(7, false, PDF_MUTED);
-  doc.text(doc.splitTextToSize(`Wymiary w centymetrach. ${PDF_ROOF_HEIGHT_NOTICE} Wizualizacja poglądowa – kolory na ekranie i wydruku mogą nieznacznie różnić się od rzeczywistych.`, 178), 16, 268);
+  doc.text(doc.splitTextToSize(`Wymiary w centymetrach. ${PDF_ROOF_HEIGHT_NOTICE} Wizualizacja poglądowa – kolory na ekranie i wydruku mogą nieznacznie różnić się od rzeczywistych. ${FOUNDATION_NOTICE}`, 178), 16, 264);
 
   // 5+. Rzuty techniczne.
   addTechnicalDrawingPages(doc, layout, config, false);
