@@ -473,3 +473,12 @@ test('brama segmentowa: dowolny wymiar, cena najbliższej większej z cennika', 
   assert.doesNotMatch(panel, /nWidth <= 350 \? 300/);
   assert.match(panel, /min=\{sectional \? 200 : 150\}/);
 });
+
+test('wizualizacje: jaśniejsza ekspozycja niż podgląd', () => {
+  const read = file => require('fs').readFileSync(require('path').join(__dirname, '..', file), 'utf8');
+  const raster = Number(read('src/components/VisualizationCapture.tsx').match(/RASTER_EXPOSURE = ([\d.]+)/)[1]);
+  const photo = Number(read('src/lib/pathTraceCapture.ts').match(/PHOTO_EXPOSURE = ([\d.]+)/)[1]);
+  assert.ok(raster > 1 && raster <= 1.5);
+  assert.ok(photo > 0.95 && photo <= 1.5);
+  assert.match(read('src/components/VisualizationCapture.tsx'), /gl\.toneMappingExposure = prevExposure/);
+});
