@@ -89,9 +89,10 @@ export function calculateGarageUnit(config: GarageConfig, appData: GaragePricing
             else if (el.width <= 400) totalBase += safeNum(pricing.gate_up_4x2);
             else totalBase += safeNum(pricing.gate_up_5x2);
           } else if (el.gateType === 'sectional') {
-            if (el.width === 300) totalBase += safeNum(pricing.gate_sec_3x2);
-            else if (el.width === 400) totalBase += safeNum(pricing.gate_sec_4x2);
-            else if (el.width === 500) totalBase += safeNum(pricing.gate_sec_5x2);
+            // Rozmiary z cennika jak dotąd; niestandardowe – cena najbliższej większej bramy.
+            if (el.width <= 300) totalBase += safeNum(pricing.gate_sec_3x2);
+            else if (el.width <= 400) totalBase += safeNum(pricing.gate_sec_4x2);
+            else totalBase += safeNum(pricing.gate_sec_5x2);
           } else if (el.gateType === 'swing') {
             if (el.width <= 200) totalBase += safeNum(pricing.gate_double_3x2) - 100; // orientacyjna cena bazowa
             else if (el.width <= 300) totalBase += safeNum(pricing.gate_double_3x2);
