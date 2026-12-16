@@ -10,7 +10,7 @@ import { buildShareUrl, encodeShareConfig } from '@/lib/projectShare';
 import { getAssemblyLayout } from '@/lib/garageAssembly';
 import { getCarportLayout } from '@/lib/garageExtras';
 import { legalUrls } from '@/lib/legalLinks';
-import { QUOTE_CHOICES } from '@/lib/quoteSummary';
+import { FOUNDATION_CALCULATOR_NOTICE, FOUNDATION_NOTICE, QUOTE_CHOICES } from '@/lib/quoteSummary';
 import { track } from '@/lib/analytics';
 import { calculateFoundation, DEFAULT_FOUNDATION, foundationShoppingList, type FoundationOptions } from '@/lib/foundation';
 
@@ -86,7 +86,7 @@ export function QuickStartCard({ config, setConfig, isReadOnly, onFoundation, on
         <span className="text-lg font-black">›</span>
       </button>}
       {onFoundation && <button type="button" onClick={onFoundation} className="flex w-full items-center justify-between gap-3 rounded-xl border border-zinc-200 bg-white px-4 py-3 text-left transition-colors hover:border-[var(--theme)]">
-        <span className="flex items-center gap-3"><span className="flex h-9 w-9 items-center justify-center rounded-lg bg-zinc-100 text-zinc-700"><Layers3 size={18} /></span><span><span className="block text-sm font-black text-zinc-900">Policz fundament</span><span className="block text-[11px] font-semibold text-zinc-500">beton, siatka, podsypka i koszt betonu</span></span></span>
+        <span className="flex items-center gap-3"><span className="flex h-9 w-9 items-center justify-center rounded-lg bg-zinc-100 text-zinc-700"><Layers3 size={18} /></span><span><span className="block text-sm font-black text-zinc-900">Policz fundament</span><span className="block text-[11px] font-semibold text-zinc-500">poglądowo – fundament wykonujesz we własnym zakresie</span></span></span>
         <span className="text-lg font-black text-[var(--theme)]">›</span>
       </button>}
     </div>}
@@ -296,6 +296,9 @@ export function FoundationDialog({ config, onClose }: { config: GarageConfig; on
   const fmt = (value: number, digits = 1) => value.toLocaleString('pl-PL', { maximumFractionDigits: digits });
 
   return <Dialog title="Kalkulator fundamentu" onClose={onClose} wide>
+    <p className="mb-4 flex gap-2 rounded-xl border border-red-200 bg-red-50 p-3 text-[12.5px] font-semibold leading-relaxed text-red-800"><Info size={16} className="mt-0.5 shrink-0" />
+      <span>{FOUNDATION_NOTICE} {FOUNDATION_CALCULATOR_NOTICE}</span>
+    </p>
     <div className="grid gap-5 md:grid-cols-[1fr_1.1fr]">
       <div className="space-y-4">
         <div>
@@ -470,6 +473,7 @@ export function QuoteDialog({ state, draft, setDraft, onSubmit, onClose }: {
       <p className="mt-3 text-xs text-zinc-500">Dołączamy wizualizację z każdej strony, wymiary i rzuty. Nie zamykaj strony.</p>
     </div> : <form onSubmit={submit} noValidate className="space-y-3">
       <p className="text-sm text-zinc-600">Wyślij nam swój projekt – dołączymy do niego wizualizację i wymiary. Przygotujemy wycenę z montażem i odezwiemy się najszybciej, jak to możliwe.</p>
+      <p className="flex gap-2 rounded-xl bg-amber-50 p-3 text-xs font-semibold leading-relaxed text-amber-900"><Info size={15} className="mt-0.5 shrink-0" /><span>{FOUNDATION_NOTICE}</span></p>
       {state.status === 'error' && <p className="rounded-xl bg-red-50 p-3 text-sm font-semibold text-red-700">{state.message || 'Nie udało się wysłać zapytania. Spróbuj ponownie.'}</p>}
       <label className={label}>Imię i nazwisko *<input autoComplete="name" value={draft.name} onChange={set('name')} maxLength={120} className={`${field} ${border(missing.name)}`} /></label>
       <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
