@@ -111,7 +111,7 @@ export function calculateFoundation(config: GarageConfig, options: FoundationOpt
 
 export function foundationShoppingList(result: FoundationResult, options: FoundationOptions) {
   const rows = [
-    'Fundament – wyliczenie orientacyjne',
+    'Fundament – wyliczenie orientacyjne (fundament wykonujesz we własnym zakresie – Stal Euro nie wykonuje podłoża ani fundamentów)',
     ...result.lines.map(line => `• ${line.label}: ${line.detail} – ${line.concrete.toLocaleString('pl-PL')} m³`),
     `Beton C20/25 razem (z 5% zapasu): ${result.concrete.toLocaleString('pl-PL')} m³ (${result.trucks} ${result.trucks === 1 ? 'gruszka' : 'gruszki'})`,
   ];
