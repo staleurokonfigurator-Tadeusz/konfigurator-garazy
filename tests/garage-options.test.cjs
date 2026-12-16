@@ -463,3 +463,13 @@ test('shared roof drawing uses the common lower height and correctly offset asym
     assert.equal(roofDimensions.previewRoofHeight(unit,local,0,profile,offset),assembly.sharedRoofHeightAt(profile,local+offset));
   }
 });
+
+test('brama segmentowa: dowolny wymiar, cena najbliższej większej z cennika', () => {
+  const src = require('fs').readFileSync(require('path').join(__dirname, '../src/lib/garagePricing.ts'), 'utf8');
+  assert.match(src, /el\.width <= 300\) totalBase \+= safeNum\(pricing\.gate_sec_3x2\)/);
+  assert.match(src, /el\.width <= 400\) totalBase \+= safeNum\(pricing\.gate_sec_4x2\)/);
+  assert.match(src, /else totalBase \+= safeNum\(pricing\.gate_sec_5x2\)/);
+  const panel = require('fs').readFileSync(require('path').join(__dirname, '../src/components/ConfigPanel.tsx'), 'utf8');
+  assert.doesNotMatch(panel, /nWidth <= 350 \? 300/);
+  assert.match(panel, /min=\{sectional \? 200 : 150\}/);
+});
