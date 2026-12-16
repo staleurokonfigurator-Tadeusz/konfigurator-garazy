@@ -10,14 +10,14 @@ import { v4 as uuidv4 } from 'uuid';
 import dynamic from 'next/dynamic';
 import { Car, Columns2, DoorOpen, Eye, FileDown, Layers3, Mail, Share2, Sparkles, X } from 'lucide-react';
 import { CarFitBadge, CompareDialog, EMPTY_QUOTE_DRAFT, FoundationDialog, QuickStartCard, QuoteDialog, ShareDialog, VisualizationDialog, type QuoteDraft, type QuoteState, type SavedVariant, type VisualizationState } from '@/components/GarageExtras';
-import { customerRows, quoteSpecRows, type QuoteCustomer } from '@/lib/quoteSummary';
+import { customerRows, quoteMaterialSections, quoteSpecRows, type QuoteCustomer } from '@/lib/quoteSummary';
 import { buildShareUrl, encodeShareConfig } from '@/lib/projectShare';
-import { sendQuoteRequest } from '@/lib/wordpressBridge';
+import { createQuoteNumber, requestInstallDistance, sendQuoteRequest } from '@/lib/wordpressBridge';
 import { getThreePerformanceProfile } from '@/lib/threePerformance';
 import type { VisualizationCaptureFn, VisualizationMode } from '@/components/VisualizationCapture';
 import type { CarType } from '@/lib/garagePresets';
 import { decodeShareConfig } from '@/lib/projectShare';
-import { calculateGaragePrice } from '@/lib/garagePricing';
+import { calculateGaragePrice, calculateGaragePriceBreakdown } from '@/lib/garagePricing';
 import { pricesVisible } from '@/lib/priceVisibility';
 import { isWoodColor, localWoodTexture, withBuiltInColors } from '@/lib/woodTextures';
 import type { ViewerTool } from '@/components/ViewerKit';
@@ -80,13 +80,13 @@ const applyDefaultRal9006 = (config: GarageConfig, colorId: string): GarageConfi
 const INITIAL_CONFIG: GarageConfig = {
   width: 300, length: 500, height: 210,
   roofType: 'dual-slope', gutters: false,
-  elements: [{ id: uuidv4(), type: 'gate', wall: 'front', x: 0, y: 0, width: 250, height: 200, clearanceHeight: 190, gateType: 'up-and-over', hingeSide: 'left', profile: 'pionowe-t7' }],
+  elements: [{ id: uuidv4(), type: 'gate', wall: 'front', x: 0, y: 0, width: 250, height: 200, clearanceHeight: 190, gateType: 'up-and-over', hingeSide: 'left', profile: 'poziome-t14' }],
   applyColorToAll: false,
   removeFoil: false,
   roofColor: DEFAULT_RAL_9006_ID, roofProfile: 'pionowe-t7',
-  wallColor: DEFAULT_RAL_9006_ID, wallProfile: 'pionowe-t7',
-  gateColor: DEFAULT_RAL_9006_ID, gateProfile: 'pionowe-t7',
-  doorColor: DEFAULT_RAL_9006_ID, doorProfile: 'pionowe-t7',
+  wallColor: DEFAULT_RAL_9006_ID, wallProfile: 'poziome-t14',
+  gateColor: DEFAULT_RAL_9006_ID, gateProfile: 'poziome-t14',
+  doorColor: DEFAULT_RAL_9006_ID, doorProfile: 'poziome-t14',
   cornerFlashingColor: DEFAULT_RAL_9006_ID,
   roofFlashingColor: DEFAULT_RAL_9006_ID,
   gutterColor: DEFAULT_RAL_9006_ID,
@@ -351,7 +351,17 @@ export default function Home() {
     const spec = quoteSpecRows(quoteConfig, colorLabel, appData?.addons || []);
     setQuote({ status: 'sending', step: 'Przygotowuję wizualizację…', progress: 0.03 });
     try {
-      let pdf: Blob | undefined, image: Blob | undefined;
+      const quoteNumber = createQuoteNumber();
+      const pageUrl = storeUrl || appData?.storeUrl || window.location.href;
+      // Odległość liczy serwer (jak w e-mailu); pytamy równolegle z przygotowaniem ujęć.
+      const distancePromise = productType === 'garage'
+        ? requestInstallDistance({ postalCode: customer.postalCode, city: customer.city, storeUrl: storeUrl || appData?.storeUrl }).catch(() => null)
+        : Promise.resolve(null);
+      let shareUrl = '';
+      try { shareUrl = buildShareUrl(pageUrl, productType, await encodeShareConfig(quoteConfig)); } catch { shareUrl = ''; }
+      const productName = productType === 'carport' ? 'wiata' : productType === 'pergola' ? 'pergola' : productType === 'trash' ? 'wiata śmietnikowa' : 'garaż';
+      const summary = `${productName} ${quoteConfig.width} × ${quoteConfig.length} cm, wysokość ${quoteConfig.height} cm`;
+      let pdf: Blob | undefined, companyPdf: Blob | undefined, image: Blob | undefined;
       if (productType === 'garage') {
         setCapturingVisualization(true);
         const capture = await waitForCapture(visualizationCapture, gatesOpen || Boolean(carType));
@@ -363,26 +373,38 @@ export default function Home() {
         setCapturingVisualization(false);
         setQuote({ status: 'sending', step: 'Składam dokument PDF z wymiarami i rzutami…', progress: 0.72 });
         const { generateVisualizationPdf } = await import('@/lib/offerPdf');
-        pdf = await generateVisualizationPdf(config, shots, { brand: pdfBrand(), colorLabel, download: false, quote: { customer: customerRows(customer), spec } });
+        const quoteInfo = { customer: customerRows(customer), spec, number: quoteNumber };
+        pdf = await generateVisualizationPdf(config, shots, { brand: pdfBrand(), colorLabel, download: false, quote: quoteInfo });
+        // Wersja dla firmy: numer, klient na początku, odległość, link, cena z rozbiciem i lista materiałów.
+        try {
+          const distance = await distancePromise;
+          companyPdf = await generateVisualizationPdf(config, shots, {
+            brand: pdfBrand(), colorLabel, download: false, quote: quoteInfo,
+            internal: {
+              number: quoteNumber,
+              createdAt: new Date().toLocaleString('pl-PL', { timeZone: 'Europe/Warsaw', dateStyle: 'long', timeStyle: 'short' }),
+              summary, distance: distance || undefined, shareUrl: shareUrl || undefined,
+              customer: customerRows(customer),
+              price: appData ? calculateGaragePriceBreakdown(config, appData) : undefined,
+              materials: quoteMaterialSections(config, colorLabel),
+            },
+          });
+        } catch (error) {
+          console.warn('PDF dla firmy nie powstał – wysyłam wersję podstawową.', error);
+        }
       } else {
         const snapshot = snapshotCanvas();
         if (snapshot) image = await (await fetch(snapshot)).blob();
       }
       setQuote({ status: 'sending', step: 'Wysyłam zapytanie…', progress: 0.88 });
-      let shareUrl = '';
-      try {
-        const pageUrl = storeUrl || appData?.storeUrl || window.location.href;
-        shareUrl = buildShareUrl(pageUrl, productType, await encodeShareConfig(quoteConfig));
-      } catch { shareUrl = ''; }
-      const productName = productType === 'carport' ? 'wiata' : productType === 'pergola' ? 'pergola' : productType === 'trash' ? 'wiata śmietnikowa' : 'garaż';
       const result = await sendQuoteRequest({
         payload: JSON.stringify({
-          customer, spec, product: productName, shareUrl, website: quoteDraft.website,
-          summary: `${productName} ${quoteConfig.width} × ${quoteConfig.length} cm, wysokość ${quoteConfig.height} cm`,
+          customer, spec, product: productName, shareUrl, website: quoteDraft.website, number: quoteNumber,
+          summary,
           estimatedPrice: productType === 'garage' ? calculateGaragePrice(config, appData || {}) : undefined,
         }),
         config: JSON.stringify(quoteConfig),
-        pdf, image,
+        pdf, companyPdf, image,
         storeUrl: storeUrl || appData?.storeUrl,
       });
       if (!result.ok) throw new Error(result.message || 'Nie udało się wysłać zapytania.');
