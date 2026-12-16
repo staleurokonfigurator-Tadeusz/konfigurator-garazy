@@ -10,12 +10,11 @@
   --foreground: #171717;
 }
 
-@media (prefers-color-scheme: dark) {
-  :root {
-    --background: #0a0a0a;
-    --foreground: #ededed;
-  }
-}
+/* Konfigurator ma jasny interfejs: tryb ciemny systemu nie może rozjaśniać tekstu w polach. */
+:root { color-scheme: light; }
+input, select, textarea { color: #18181b; }
+input::placeholder, textarea::placeholder { color: #71717a; opacity: 1; }
+input:disabled, select:disabled, textarea:disabled { color: #3f3f46; -webkit-text-fill-color: #3f3f46; }
 
 body {
   color: var(--foreground);

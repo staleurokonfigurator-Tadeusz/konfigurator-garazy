@@ -180,7 +180,10 @@ const DoorInGate = ({ xOffset, yOffset, thick, gateMatComponent }: { xOffset: nu
 function SectionalGate({ el, woodColor, woodColorHoriz, profileTextures, config, colors, loadedTextures }: GateProps) {
   const groupRef = useRef<THREE.Group>(null);
   const progress = useRef(el.isOpen ? 1 : 0);
-  const elW = (el.width || 0) * 0.01; const elH = (el.height || 0) * 0.01; const thick = 0.05; const panelH = elH / PANEL_COUNT;
+  const elW = (el.width || 0) * 0.01; const elH = (el.height || 0) * 0.01; const thick = 0.05;
+  // Panele ok. 40–50 cm jak w prawdziwej bramie segmentowej (200 cm → 5 paneli).
+  const panelCount = Math.max(PANEL_COUNT - 1, Math.round(elH / 0.4));
+  const panelH = elH / panelCount;
 
   useFrame((state, delta) => {
     if (!groupRef.current) return;
@@ -189,7 +192,7 @@ function SectionalGate({ el, woodColor, woodColorHoriz, profileTextures, config,
     if (Math.abs(target - progress.current) > 0.001) state.invalidate();
     const p = progress.current;
     const panels = groupRef.current.children;
-    for (let i = 0; i < PANEL_COUNT; i++) {
+    for (let i = 0; i < panelCount; i++) {
       const panel = panels[i] as THREE.Group;
       if (!panel) continue;
       const startY = i * panelH + panelH / 2;
@@ -213,7 +216,7 @@ function SectionalGate({ el, woodColor, woodColorHoriz, profileTextures, config,
 
   return (
     <group ref={groupRef} position={[(el.x || 0) * 0.01, (el.y || 0) * 0.01, 0]}>
-      {Array.from({ length: PANEL_COUNT }, (_, i) => (
+      {Array.from({ length: panelCount }, (_, i) => (
         <group key={i} position={[0, i * panelH + panelH / 2, 0]}>
           <mesh castShadow receiveShadow>
             <boxGeometry args={[elW - 0.02, panelH - 0.005, thick]} />

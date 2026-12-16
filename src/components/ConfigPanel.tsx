@@ -11,7 +11,7 @@ import { getTrustedParentOrigin, postCheckoutToWordPress, WORDPRESS_MESSAGE_VERS
 import EditableDimension from './EditableDimension';
 import DimensionField from './DimensionField';
 import { getCarportSides, getCarportSettings, withCarportSettings, getAnchoringPrice, isAnchoringAddon, getCarportSlatColor, getCarportSlatCount, setCarportSlatColors, getGateColor, type CarportSide } from '@/lib/garageExtras';
-import { calculateGaragePrice } from '@/lib/garagePricing';
+import { calculateGaragePrice, isStandardOpeningSize } from '@/lib/garagePricing';
 import { pricesVisible } from '@/lib/priceVisibility';
 import { getFrontCanopy, hasSharedAssemblyRoof } from '@/lib/garageAssembly';
 import RoofTypeIcon from './RoofTypeIcon';
@@ -543,12 +543,11 @@ export default function ConfigPanel({ config, assemblyConfig, assemblyControls, 
               <div className="flex items-center gap-2">
                 <select disabled={isReadOnly} value={gate.gateType} onChange={(e) => { 
                   const nType = e.target.value as GateType;
-                  let nWidth = gate.width;
-                  // Brama segmentowa ma tylko gotowe rozmiary (300/400/500 × 200): najbliższy pasujący.
-                  if (nType === 'sectional') nWidth = nWidth <= 350 ? 300 : nWidth <= 450 ? 400 : 500;
+                  // Brama segmentowa: dowolny wymiar, ale nie węższa niż 200 cm (wymiar zostaje, gdy pasuje).
+                  const nWidth = nType === 'sectional' ? Math.max(200, gate.width) : gate.width;
                   setSelectedWall(gate.wall);
                   updateElement(gate.id, nType === 'sectional'
-                    ? { gateType: nType, width: nWidth, height: 200, clearanceHeight: 190, isOpen: false, hasDoor: false }
+                    ? { gateType: nType, width: nWidth, isOpen: false, hasDoor: false }
                     : { gateType: nType, isOpen: false, hasDoor: false }); 
                 }} className="text-sm border-zinc-300 rounded-lg p-1 bg-zinc-50 text-zinc-900 font-bold disabled:opacity-80">
                   <option value="up-and-over">Uchylna</option>
@@ -591,41 +590,32 @@ export default function ConfigPanel({ config, assemblyConfig, assemblyControls, 
                 <label className="text-[10px] font-bold uppercase text-zinc-600">Od posadzki (cm)<input type="number" min={0} max={Math.max(0, config.height - gate.height)} value={gate.y} onChange={event => updateElement(gate.id, { y: Number(event.target.value) })} className="mt-1 w-full rounded-lg border border-zinc-300 bg-white px-3 py-2 text-sm font-bold" /></label>
                 <p className="col-span-2 text-[10px] text-zinc-600">Do prawej krawędzi: <strong>{Math.max(0, Math.round(gateWallWidth - left - gate.width))} cm</strong></p>
               </div>;
-            })() : gate.gateType !== 'sectional' ? (() => {
-              // Bramy uchylne i dwuskrzydłowe: dowolny wymiar. Segmentowe to gotowe rozmiary (lista niżej).
+            })() : (() => {
+              // Każda brama: dowolny wymiar (suwak lub wpisanie). Segmentowa: od 200 cm, z szybkim wyborem rozmiarów z cennika.
               const gateWallWidth = gate.wall === 'front' || gate.wall === 'back' ? config.width : config.length;
-              return <div className="mb-2 grid grid-cols-2 gap-4">
-                <DimensionField label="Szer. (cm)" value={gate.width} min={150} max={Math.min(600, gateWallWidth - 10)} disabled={isReadOnly}
-                  onCommit={width => updateElement(gate.id, { width })} />
-                <DimensionField label="Wys. (cm)" value={gate.height} min={180} max={Math.max(180, config.height - 5)} disabled={isReadOnly}
-                  onCommit={height => updateElement(gate.id, { height, clearanceHeight: height - 10 })} />
+              const sectional = gate.gateType === 'sectional';
+              const maxWidth = Math.min(600, gateWallWidth - 10);
+              const maxHeight = Math.max(180, config.height - 5);
+              return <div className="mb-2 space-y-3">
+                {sectional && !isReadOnly && <div>
+                  <p className="mb-1 text-[10px] font-bold uppercase text-zinc-500">Rozmiary z cennika</p>
+                  <div className="grid grid-cols-3 gap-2">
+                    {[300, 400, 500].map(width => <button key={width} type="button" disabled={width > maxWidth}
+                      onClick={() => updateElement(gate.id, { width, height: 200, clearanceHeight: 190 })}
+                      className={`rounded-lg border px-2 py-1.5 text-xs font-bold transition-colors disabled:opacity-40 ${gate.width === width && gate.height === 200 ? 'border-[var(--theme)] bg-[var(--theme)] text-white' : 'border-zinc-300 bg-white text-zinc-800 hover:border-[var(--theme)]'}`}>
+                      {width} × 200
+                    </button>)}
+                  </div>
+                </div>}
+                <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 sm:gap-4">
+                  <DimensionField label="Szerokość (cm)" value={gate.width} min={sectional ? 200 : 150} max={maxWidth} disabled={isReadOnly}
+                    onCommit={width => updateElement(gate.id, { width })} />
+                  <DimensionField label="Wysokość (cm)" value={gate.height} min={180} max={maxHeight} disabled={isReadOnly}
+                    onCommit={height => updateElement(gate.id, { height, clearanceHeight: height - 10 })} />
+                </div>
+                {sectional && !isStandardOpeningSize(gate) && <p className="rounded-lg bg-amber-50 px-3 py-2 text-[11px] font-semibold text-amber-900">Wymiar niestandardowy – cenę potwierdzi doradca (w kalkulacji: najbliższa większa brama z cennika).</p>}
               </div>;
-            })() : <div className="mb-2">
-                <label className="text-[10px] text-zinc-500 font-bold uppercase mb-1 block">Wymiar Bramy (Wys x Szer)</label>
-                <select 
-                  disabled={isReadOnly}
-                  value={`${gate.width}x${gate.height}`}
-                  onChange={(e) => { 
-                    const [w, h] = e.target.value.split('x').map(Number); 
-                    updateElement(gate.id, { width: w, height: h }); 
-                  }}
-                  className="w-full border-zinc-300 rounded-lg p-2 text-sm bg-zinc-50 text-zinc-900 font-bold disabled:opacity-80 focus:ring-2 focus:ring-[var(--theme)]"
-                >
-                  {(() => {
-                    const otherGatesWidth = config.elements.filter(e => e.wall === gate.wall && e.id !== gate.id).reduce((sum, e) => sum + e.width + 5, 0);
-                    const gateWallWidth = gate.wall === 'front' || gate.wall === 'back' ? config.width : config.length;
-                    const availableWidth = gateWallWidth - 10 - otherGatesWidth;
-                    
-                      return (
-                        <>
-                          <option value="300x200" disabled={300 > availableWidth}>Wys: 200 x Szer: 300 cm</option>
-                          <option value="400x200" disabled={400 > availableWidth}>Wys: 200 x Szer: 400 cm</option>
-                          <option value="500x200" disabled={500 > availableWidth}>Wys: 200 x Szer: 500 cm</option>
-                        </>
-                      );
-                  })()}
-                </select>
-              </div>}
+            })()}
 
               {(gate.gateType === 'up-and-over' || gate.gateType === 'swing') && (
                 <div>
