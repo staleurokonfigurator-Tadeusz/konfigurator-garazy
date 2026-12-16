@@ -11,6 +11,8 @@ import * as THREE from 'three';
  *  - na końcu szum wygładza filtr (dzięki temu wystarcza mniej próbek).
  * Biblioteka i HDRI ładują się dopiero przy pierwszym użyciu (konfigurator zostaje lekki).
  */
+export const PHOTO_EXPOSURE = 1.25;
+
 export interface PathTraceSession {
   camera: THREE.PerspectiveCamera;
   /** Renderuje ujęcie z bieżącej kamery sesji; po zakończeniu obraz jest na płótnie WebGL. */
@@ -199,7 +201,8 @@ export async function createPathTraceSession(gl: THREE.WebGLRenderer, scene: THR
     scene.environment = sky;
     scene.environmentIntensity = 0.45;
   }
-  gl.toneMappingExposure = options.exposure ?? 0.95;
+  // Jaśniej niż dawniej (0,95) – zdjęcia wyglądały na niedoświetlone.
+  gl.toneMappingExposure = options.exposure ?? PHOTO_EXPOSURE;
 
   const tracer = new WebGLPathTracer(gl);
   const tiles = Math.max(1, Math.min(8, Math.round(options.tiles ?? 3)));

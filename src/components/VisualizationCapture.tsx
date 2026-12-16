@@ -297,6 +297,9 @@ const sleep = (ms: number) => new Promise(resolve => setTimeout(resolve, ms));
  * Szybkie ujęcie w lepszej jakości: render w podwyższonej rozdzielczości (gładkie krawędzie)
  * z cieniowaniem otoczenia (przyciemnienia w narożnikach, pod okapem i przy ziemi).
  */
+// Ekspozycja szybkich ujęć (podgląd 3D ma 1).
+export const RASTER_EXPOSURE = 1.3;
+
 async function createRasterRenderer(gl: THREE.WebGLRenderer, scene: THREE.Scene) {
   try {
     const [{ EffectComposer }, { RenderPass }, { GTAOPass }, { OutputPass }] = await Promise.all([
@@ -348,7 +351,7 @@ export default function VisualizationCapture({ config, register }: { config: Gar
       const theme = (getComputedStyle(document.querySelector('.garage-configurator') || document.documentElement).getPropertyValue('--theme').trim()) || '#e30613';
       const lowPower = getThreePerformanceProfile().lowPower;
       // Parametry testowe (tylko do sprawdzania działania): window.__vizTest = { width, budgetScale }.
-      const test = (window as unknown as { __vizTest?: { width?: number; budgetScale?: number; envLevel?: number; exposure?: number; rawOutput?: boolean; samples?: number[] } }).__vizTest;
+      const test = (window as unknown as { __vizTest?: { width?: number; budgetScale?: number; envLevel?: number; exposure?: number; rasterExposure?: number; rawOutput?: boolean; samples?: number[] } }).__vizTest;
       const width = test?.width || requestedWidth || (lowPower ? 1600 : 2000);
       const context = gl.getContext();
       const maxSize = Math.min(gl.capabilities.maxTextureSize, Number(context.getParameter(context.MAX_RENDERBUFFER_SIZE)) || gl.capabilities.maxTextureSize);
@@ -357,6 +360,9 @@ export default function VisualizationCapture({ config, register }: { config: Gar
       const prevRatio = gl.getPixelRatio();
       const fog = scene.fog as THREE.Fog | null;
       const prevFog = fog ? [fog.near, fog.far] : null;
+      // Wizualizacje jaśniejsze niż podgląd 3D (podgląd na stronie bez zmian).
+      const prevExposure = gl.toneMappingExposure;
+      const rasterExposure = test?.rasterExposure ?? RASTER_EXPOSURE;
       const target = new THREE.Vector3((info.minX + info.maxX) / 2, info.ridgeH * 0.45, (info.backZ + info.frontZ + info.projection) / 2);
       const results = new Map<ShotId, VisualizationShot>();
       const photoMode = mode === 'photo';
@@ -409,7 +415,7 @@ export default function VisualizationCapture({ config, register }: { config: Gar
           // Delikatne winietowanie obiektywu – jak na zdjęciu z aparatu.
           const vignette = ctx.createRadialGradient(W / 2, H / 2, Math.min(W, H) * 0.45, W / 2, H / 2, Math.hypot(W, H) / 2);
           vignette.addColorStop(0, 'rgba(0,0,0,0)');
-          vignette.addColorStop(1, 'rgba(0,0,0,0.22)');
+          vignette.addColorStop(1, 'rgba(0,0,0,0.12)');
           ctx.fillStyle = vignette;
           ctx.fillRect(0, 0, W, H);
         }
@@ -420,6 +426,7 @@ export default function VisualizationCapture({ config, register }: { config: Gar
       let session: PathTraceSession | null = null;
       try {
         if (fog) { fog.near = 500; fog.far = 2000; }
+        gl.toneMappingExposure = rasterExposure;
         onProgress?.(0, SHOTS.length, false);
 
         // 1) Szybkie ujęcia (rzuty z wymiarami; w trybie szybkim także widoki „zdjęciowe”).
@@ -481,6 +488,7 @@ export default function VisualizationCapture({ config, register }: { config: Gar
             }
             // Zapas: szybkie ujęcie, gdy path tracing nie działa na tym urządzeniu.
             const raster = await createRasterRenderer(gl, scene);
+            gl.toneMappingExposure = rasterExposure;
             try {
               const RW = Math.round(W * supersample), RH = Math.round(H * supersample);
               gl.setSize(RW, RH, false);
@@ -493,6 +501,7 @@ export default function VisualizationCapture({ config, register }: { config: Gar
         }
       } finally {
         session?.dispose();
+        gl.toneMappingExposure = prevExposure;
         if (fog && prevFog) { fog.near = prevFog[0]; fog.far = prevFog[1]; }
         gl.setRenderTarget(null);
         gl.setPixelRatio(prevRatio);
